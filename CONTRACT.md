@@ -1,103 +1,38 @@
-# CONTRACT.md — TutoTV (Run 3: 3 Grades, Turnos/Dormir, Seletor de Canal, PIN, Painel /admin e WebSocket)
+# CONTRACT.md — TutoTV (Run 4: Modo Quarto TV de Tubo, Relógio, Fix de Bordas, Subcaminho /tutotv e Deploy)
 
 ## Visão geral
-Evolução completa mantendo a stack atual (`Node 22 + Fastify 5 + better-sqlite3 + migrations SQL puras` e `React 19 + Vite + Tailwind v4`, sem Drizzle/tsup). Adiciona:
-- 3 grades curadas (`day`, `night`, `live`) e configurações persistidas (`settings`);
-- motor de TV linear com turnos automáticos (`Dia` → `Noite` → `Dormir`, cruzando meia-noite), expiração automática do modo manual, `clock_offset_sec` (Pular), suporte a Lives 24h com quarentena de 10 min e fallback, e simulador de relógio;
-- seletor de canal curado acessível na TV (`/`) durante o horário ativo (bloqueado na Tela de Dormir);
-- acesso oculto de 3 s abrindo modal de PIN de 4 dígitos (scrypt + HMAC 30 dias + rate limit 5/15 min);
-- painel dos pais em `/admin` (tema escuro Catppuccin Mocha, mobile-first 360px e desktop) com controle remoto em tempo real, 4 abas (`Dia`, `Noite`, `Lives 24h`, `Horários`), importador multi-link/playlist/live e redirecionamento automático de `/grade` → `/admin`;
-- tempo real via WebSocket (`@fastify/websocket` em `/ws`) entre tablet e celular dos pais.
+Evolução sobre a Run 3 preservando integralmente a stack (`Node 22 + Fastify 5 + better-sqlite3 + migrations SQL puras` e `React 19 + Vite + Tailwind v4`, sem novas dependências), auth PIN (scrypt + HMAC 30 dias + rate limit), motor linear de 3 grades/turnos/Dormir/simulador, importador multi-link/playlist/live e WebSocket. Adiciona:
+- **Modo "Quarto com TV de Tubo" ↔ Tela Cheia** (cenário 16:9 com `bg-room-day.gif` e `bg-room-night.gif` + fallback CSS, constantes `TV_SCREEN_BOUNDS`, curvatura CRT, `SleepScreen` dentro da TV apagada, transição suave para Tela Cheia sem recarregar o vídeo, botão `"Modo TV / Tela Cheia"` no Controle Remoto do `/admin` e toggle `"Permitir toque para Tela Cheia"`);
+- **Remoção do seletor de canal** enquanto o vídeo está sendo exibido em Tela Cheia (mantido no Standby e no Modo Quarto fora do `sleep`);
+- **Relógio discreto `HH:MM` (24h)** dentro do container do vídeo (hora efetiva no fuso `TZ`, versão suavizada no `sleep`, toggle `"Exibir relógio na tela"` no `/admin`);
+- **Ajuste de formatação de textos** saindo das bordas em todos os componentes do front-end;
+- **Subcaminho `/tutotv`** configurável (`BASE_PATH`), `/healthz`, PWA `fullscreen`/`landscape`, hardening do `Dockerfile` (`node:22-bookworm-slim`, `tini`, usuário `node`, `HEALTHCHECK`, `tzdata`), `docker-compose.yml` e `README.md`.
 
-## Convenções de projeto, dependências e ambiente
-- Gerenciador de pacotes: `npm` com `package-lock.json` commitado em `server/` e `web/`.
-- Node alvo no container: `node:22-slim`.
-- Nova dependência autorizada em `server/package.json`: `@fastify/websocket` (atualizando `server/package-lock.json`).
-- Nenhuma nova dependência em `web/package.json`.
-- Scripts obrigatórios mantidos: `dev`, `build`, `start`/`preview`, `test` (`vitest run`), `typecheck` (`tsc --noEmit`).
-- `.env.example` na raiz documentando:
-  - `YOUTUBE_API_KEY`: chave YouTube Data API v3
-  - `ADMIN_PIN`: PIN inicial de 4 dígitos (usado enquanto `settings.pin_hash` for nulo)
-  - `SESSION_SECRET`: segredo HMAC-SHA256 para tokens de sessão de 30 dias
-  - `TZ`: fuso horário das viradas (default `America/Sao_Paulo`)
-- `server/src/env.ts` carrega todas as variáveis ausentes de `.env` (verificando CWD, `server/.env`, `../.env`) sem sobrescrever variáveis já presentes em `process.env` (sem early return por `YOUTUBE_API_KEY`) e sem falhar se nenhum `.env` existir.
-- Nunca expor `YOUTUBE_API_KEY`, `ADMIN_PIN`, `SESSION_SECRET` ou `pin_hash` em código, logs ou respostas HTTP/WS.
+## Variáveis de ambiente e prefixo de rotas (`server/`)
+- `BASE_PATH`: prefixo HTTP/WS/estáticos (default `"/tutotv"`). Normalizado sem barra final (`""` ou `"/"` = raiz). Injetável via `AppOptions.basePath` para testes.
+- `PORT`: porta HTTP (default `3000`).
+- `HOST`: endereço de bind (default `0.0.0.0`).
+- `DB_PATH`: caminho do SQLite (default `./data/tutotv.db` local; `/data/tutotv.db` no container; `:memory:` em testes).
+- `STATIC_DIR`: diretório de `web/dist` (default `../web/dist` relativo a `server/`).
+- `YOUTUBE_API_KEY`, `ADMIN_PIN`, `SESSION_SECRET`, `TZ` (default `America/Sao_Paulo`).
+- `.env.example` na raiz documentando `YOUTUBE_API_KEY`, `ADMIN_PIN`, `SESSION_SECRET`, `TZ=America/Sao_Paulo` e `BASE_PATH=/tutotv`.
 
-## Banco de dados e migrations (`server/migrations/`)
-- Controle na tabela `schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`.
-- Mantém `001_create_schedule_items.{up,down}.sql` e adiciona migration reversível `002_grids_and_settings.{up,down}.sql`:
-  - **`schedule_items`** (recriada preservando dados existentes como `grid = 'day'`):
-    - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-    - `youtube_id TEXT NOT NULL`
-    - `grid TEXT NOT NULL DEFAULT 'day' CHECK (grid IN ('day', 'night', 'live'))`
-    - `title TEXT NOT NULL`
-    - `channel_title TEXT NOT NULL DEFAULT ''`
-    - `duration_seconds INTEGER NOT NULL CHECK (is_live = 1 OR duration_seconds > 0)`
-    - `thumbnail_url TEXT NOT NULL`
-    - `is_live INTEGER NOT NULL DEFAULT 0`
-    - `embeddable INTEGER NOT NULL DEFAULT 1`
-    - `enabled INTEGER NOT NULL DEFAULT 1`
-    - `position INTEGER NOT NULL`
-    - `created_at TEXT NOT NULL`
-    - `updated_at TEXT NOT NULL`
-    - Restrição `UNIQUE(grid, youtube_id)` (duplicados na mesma grade são ignorados no importador e contados em `duplicates`; em caso de dados legados duplicados na 001 durante o `up`, manter apenas a primeira ocorrência por `position ASC, id ASC`).
-    - Índice `idx_schedule_items_grid_position` em `(grid, position)`.
-  - **`settings`** (linha única `id INTEGER PRIMARY KEY CHECK (id = 1)`, inicializada com a linha padrão `id = 1`):
-    - `day_start TEXT NOT NULL DEFAULT '07:00'`
-    - `night_start TEXT NOT NULL DEFAULT '18:30'`
-    - `sleep_start TEXT NOT NULL DEFAULT '20:30'`
-    - `child_name TEXT NOT NULL DEFAULT 'Augusto'`
-    - `pin_hash TEXT` (`null` = usa `ADMIN_PIN` do ambiente)
-    - `mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'day', 'night', 'live', 'sleep'))`
-    - `mode_until INTEGER` (epoch ms; `null` quando `auto`)
-    - `clock_offset_sec INTEGER NOT NULL DEFAULT 0`
-    - `muted INTEGER NOT NULL DEFAULT 0`
-    - `sleep_after_current INTEGER NOT NULL DEFAULT 0`
-    - `simulated_offset_ms INTEGER` (`null` = relógio real; inteiro = deslocamento do simulador de relógio que continua correndo segundo a segundo)
-    - `version INTEGER NOT NULL DEFAULT 1`
-  - **`002_grids_and_settings.down.sql`**: dropa `settings` e restaura `schedule_items` no formato da `001` (removendo linhas com `duration_seconds <= 0` se houver).
-
-## Motor linear e viradas de horário (idêntico no back-end e front-end)
-1. **Relógio efetivo**: `effectiveNowMs = realNowMs + (simulatedOffsetMs ?? 0)`.
-2. **Grade horária** (no fuso `TZ`, default `America/Sao_Paulo`, usando `Intl.DateTimeFormat`, suportando horários que cruzam meia-noite):
-   - `day`: de `dayStart` (inclusive) até `nightStart` (exclusivo)
-   - `night`: de `nightStart` (inclusive) até `sleepStart` (exclusivo)
-   - `sleep`: restante
-3. **Modo efetivo**: se `mode !== 'auto'` e (`modeUntil === null` ou `effectiveNowMs < modeUntil`), vale `mode`; senão vale o turno da grade horária (`scheduledMode`).
-4. **Expiração automática do modo manual** (calculada em relação a `effectiveNowMs` no fuso `TZ`):
-   - `day`, `night`, `live` → `modeUntil` = menor instante futuro entre os próximos `dayStart`, `nightStart` e `sleepStart`.
-   - `sleep` → `modeUntil` = próximo `dayStart` futuro.
-   - `auto` → `modeUntil = null`.
-5. **Grade tocável (`day` ou `night`)**: filtra itens da grade com `enabled && embeddable && !isLive && durationSeconds > 0`, ordenados por `position ASC, id ASC`. Posição ancorada no epoch:
-   - `epochSec = Math.floor(effectiveNowMs / 1000) + clockOffsetSec`
-   - `cycleSecond = ((epochSec % totalDurationSeconds) + totalDurationSeconds) % totalDurationSeconds`
-   - Retorna `{ item, index, offsetSeconds, remainingSeconds }` (ou `null` se vazia).
-6. **Live (`live`)**: escolhe a primeira live (`grid === 'live' && enabled && embeddable`) cujo `liveQuarantineUntil[youtubeId]` não existe ou já expirou (`<= effectiveNowMs`); toca sem `seekTo` (`offsetSeconds = 0`). Se nenhuma estiver disponível, cai na grade gravada do horário (`night` se `scheduledMode === 'night'`, senão `day`) com `liveFallback: true`.
-7. **Pular (`POST /api/control/skip`)**: soma `(remainingSeconds + 1)` ao `clock_offset_sec` (usando o status atual do tablet ou o cálculo do motor linear), incrementa `version` e faz broadcast. Retorna `409 Conflict` se o modo efetivo for `live`, `sleep` ou grade vazia.
-8. **Desligar ao fim**: quando o player envia `{ type: "ended", youtubeId }` e `sleepAfterCurrent` está ativo, o servidor coloca `mode = 'sleep'` até o próximo `dayStart`, zera `sleepAfterCurrent = false`, incrementa `version` e faz broadcast. Mensagens `ended` duplicadas são inofensivas.
+## Banco de dados (`server/migrations/`)
+- Mantém `001_create_schedule_items.{up,down}.sql` e `002_grids_and_settings.{up,down}.sql`.
+- Adiciona migration reversível `003_room_and_clock_settings.{up,down}.sql`:
+  - Adiciona na tabela `settings`:
+    - `show_clock INTEGER NOT NULL DEFAULT 1` (exibir relógio `HH:MM` na tela)
+    - `allow_touch_expand INTEGER NOT NULL DEFAULT 0` (permitir toque/botão discreto na tela para alternar Tela Cheia)
+    - `video_expanded INTEGER NOT NULL DEFAULT 0` (estado atual: `0` = Modo Quarto TV de Tubo, `1` = Tela Cheia)
+  - `down.sql`: reverte as 3 colunas preservando os demais dados de `settings`.
 
 ## Modelos JSON
 
-### `Video`
-```json
-{
-  "id": 1,
-  "youtubeId": "dQw4w9WgXcQ",
-  "grid": "day",
-  "title": "Título do vídeo",
-  "channelTitle": "Canal",
-  "thumbnailUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
-  "durationSeconds": 213,
-  "isLive": false,
-  "embeddable": true,
-  "enabled": true,
-  "position": 0,
-  "createdAt": "2026-12-18T01:00:00.000Z",
-  "updatedAt": "2026-12-18T01:00:00.000Z"
-}
-```
+### `Video` e `NowPlayingStatus`
+- Mantidos integralmente da Run 3.
 
 ### `PublicState`
+Mantém todos os 16 campos da Run 3 e acrescenta:
 ```json
 {
   "dayStart": "07:00",
@@ -115,116 +50,74 @@ Evolução completa mantendo a stack atual (`Node 22 + Fastify 5 + better-sqlite
   "liveFallback": false,
   "liveQuarantineUntil": {},
   "version": 1,
-  "timezone": "America/Sao_Paulo"
+  "timezone": "America/Sao_Paulo",
+  "showClock": true,
+  "allowTouchExpand": false,
+  "videoExpanded": false
 }
 ```
+*(Nunca expor `pin_hash`, `ADMIN_PIN`, `SESSION_SECRET` ou `YOUTUBE_API_KEY`.)*
 
-### `NowPlayingStatus`
-```json
-{
-  "youtubeId": "dQw4w9WgXcQ",
-  "title": "Título do vídeo",
-  "channelTitle": "Canal",
-  "thumbnailUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
-  "grid": "day",
-  "isLive": false,
-  "offsetSeconds": 42,
-  "durationSeconds": 213,
-  "updatedAtMs": 1734480000000
-}
-```
+## API HTTP e WebSocket sob `BASE_PATH` (default `/tutotv`)
 
-### Formato padrão de erro (`/api/*`)
-```json
-{
-  "error": "Mensagem clara em português do Brasil."
-}
-```
+### Raiz (sem prefixo)
+- `GET /health` e `GET /healthz` → `200 { status: "ok", database: "ok" }` ou `503 { status: "error", database: "error" }`.
+- Quando `BASE_PATH` não é vazio (ex.: `"/tutotv"`):
+  - `GET /` → `302` com `Location: /tutotv/`
+  - `GET /tutotv` → `302` com `Location: /tutotv/`
 
-## API REST (`server/`)
+### Prefixadas em `${BASE_PATH}` (ex.: `/tutotv/api/*` e `/tutotv/ws`)
+- **Públicas**:
+  - `GET ${BASE_PATH}/api/state` (`Cache-Control: no-store`) → `200 { serverTimeMs, state: PublicState, videos: Video[], nowPlaying }`.
+  - `GET ${BASE_PATH}/api/now-playing` (`Cache-Control: no-store`) → `200 { serverTimeMs, totalDurationSeconds, items, nowPlaying }`.
+  - `POST ${BASE_PATH}/api/auth` (`{ pin }`) → `200 { token }` | `400` | `401` | `429` | `503`.
+- **Protegidas (`Authorization: Bearer <token>`, `401` se ausente/inválido/expirado)**:
+  - `POST ${BASE_PATH}/api/control`: aceita `{ mode?, muted?, sleepAfterCurrent?, videoExpanded? }` (valida `videoExpanded` como `boolean`, senão `400`), incrementa `version`, persiste em `settings` e faz broadcast WS → `200 { serverTimeMs, state, videos }`.
+  - `POST ${BASE_PATH}/api/control/skip` → `200 { serverTimeMs, state, videos }` | `409`.
+  - `POST ${BASE_PATH}/api/import` (`{ text, grid }`) → `201 { added, blocked, duplicates, movedToLive, ignoredMixes, errors, notFound, state, videos }` | `400` | `502` | `503`.
+  - `PATCH ${BASE_PATH}/api/videos/:id` (`{ enabled }`) → `200 { video, state, videos }` | `400` | `404`.
+  - `PUT ${BASE_PATH}/api/videos/reorder` (`{ grid, ids }`) → `200 { state, videos }` | `400`.
+  - `DELETE ${BASE_PATH}/api/videos/:id` → `200 { state, videos }` | `400` | `404`.
+  - `PUT ${BASE_PATH}/api/settings`: aceita `{ dayStart?, nightStart?, sleepStart?, childName?, simulatedTimeIso?, showClock?, allowTouchExpand? }` (valida `showClock` e `allowTouchExpand` como `boolean`, senão `400`), incrementa `version`, persiste em `settings` e faz broadcast WS → `200 { state, videos }`.
+  - `PUT ${BASE_PATH}/api/pin` (`{ current, next }`) → `200 { ok: true }` | `400` | `401` | `429`.
+- **WebSocket**:
+  - `GET ${BASE_PATH}/ws?role=player` (público) ou `GET ${BASE_PATH}/ws?role=admin&token=<token>` (fecha com `4401` se inválido).
+  - Ping a cada 30 s e mensagens `state`, `status`, `ended`, `embedError` idênticas à Run 3 (com `PublicState` incluindo `showClock`, `allowTouchExpand`, `videoExpanded`).
+- **404 e Estáticos SPA**:
+  - Qualquer `${BASE_PATH}/api/*` ou `/api/*` não mapeado → `404 { error: "Not Found" }`.
+  - Quando `STATIC_DIR` existe: serve estáticos em `${BASE_PATH}/` (ex.: `/tutotv/manifest.webmanifest`, `/tutotv/icon.svg`, `/tutotv/bg-room-day.gif`, `/tutotv/assets/*`) e faz fallback SPA devolvendo `index.html` para GETs desconhecidos sob `${BASE_PATH}/` que não sejam API, WS nem arquivo com extensão.
 
-### Públicas
-- `GET /health` → `200 { status: "ok", database: "ok" }` ou `503 { status: "error", database: "error" }`.
-- `GET /api/state` (`Cache-Control: no-store`) → `200 { serverTimeMs, state: PublicState, videos: Video[], nowPlaying }`.
-- `GET /api/now-playing` (`Cache-Control: no-store`, retrocompatível) → `200 { serverTimeMs, totalDurationSeconds, items, nowPlaying }` sobre a grade tocável efetiva atual.
-- `POST /api/auth` (`{ pin: string }`):
-  - Valida formato 4 dígitos (`^\d{4}$`) → senão `400`.
-  - Rate limit: 5 tentativas a cada 15 min por IP (`CF-Connecting-IP` quando presente, senão `req.ip`) → excedeu `429`.
-  - Valida PIN contra `settings.pin_hash` (scrypt) ou `process.env.ADMIN_PIN` (timing-safe); se nenhum estiver configurado ou `SESSION_SECRET` ausente → `503`.
-  - PIN inválido → `401`.
-  - PIN válido → `200 { token }` (HMAC-SHA256 válido por 30 dias).
+## Front-end e PWA (`web/`)
+- **Sem novas dependências** em `web/package.json`.
+- **Subcaminho `/tutotv/`**:
+  - `web/vite.config.ts`: `base: env.VITE_BASE_PATH || "/tutotv/"`, proxy de `/health`, `/healthz`, `/tutotv/api`, `/tutotv/ws` (`ws: true`), `/api` e `/ws` (`ws: true`).
+  - `web/index.html`: links relativos (`manifest.webmanifest`, `icon.svg`).
+  - `web/public/manifest.webmanifest`: `display: "fullscreen"`, `orientation: "landscape"`, `start_url: "/tutotv/"`, `scope: "/tutotv/"`, ícone `/tutotv/icon.svg`.
+  - `web/src/services/api.ts` e `web/src/lib/useRealtime.ts`: derivam o prefixo de `VITE_API_BASE_URL` (quando definido) ou de `import.meta.env.BASE_URL` normalizado sem barra final (ex.: `/tutotv` → `/tutotv/api/state` e `ws(s)://host/tutotv/ws?role=...`).
+  - Rotas internas sob `BASE_URL`: `/` (Player), `/admin` (Painel dos pais), `/grade` (redireciona com `replaceState` para `/admin`).
+- **Modo "Quarto com TV de Tubo" ↔ Tela Cheia (`PlayerPage.tsx`)**:
+  - Constante exportada no topo do componente: `TV_SCREEN_BOUNDS = { top: "...", left: "...", width: "...", height: "..." }` (porcentagens calibráveis pelo usuário).
+  - Cenário 16:9 centralizado (`aspect-video`, `max-w-full max-h-full`) sobre fundo `#11111b`, carregando `${BASE_URL}bg-room-day.gif` (Dia) ou `${BASE_URL}bg-room-night.gif` (Noite/Dormir) com fallback visual CSS elegante de quarto + moldura CRT caso os `.gif` ainda não existam ou falhem no carregamento.
+  - Container do player do YouTube posicionado absolutamente em `TV_SCREEN_BOUNDS` com `rounded-[2.5%] overflow-hidden` e overlay CSS sutil de curvatura de vidro CRT (`box-shadow: inset ...`, `pointer-events: none`).
+  - Estado `isVideoExpanded` sincronizado com `state.videoExpanded` (default `false`, abrindo na TV de Tubo):
+    - Quando `true`: o **mesmo container do YouTube** (sem desmontar, recarregar nem reiniciar o vídeo!) transiciona suavemente via CSS (`transition-all duration-300`) para `fixed inset-0 w-screen h-screen rounded-none z-30`.
+    - `HiddenParentHotspot` (`z-50`) e `PinModal` (`z-[60]`) permanecem sempre acima da Tela Cheia.
+  - **Modo `sleep`**: mensagem calma (`"A TutoTV foi dormir"` / `"Boa noite, {childName}"` + lua/estrelas) exibida **dentro** da tela da TV apagada, mantendo o quarto em clima noturno (`bg-room-night.gif` / tema noturno) ao redor (sempre no Modo Quarto).
+  - **Seletor de canal curado (`ChannelPicker`)**: mantido no Standby e no Modo Quarto (fora de `sleep`), e **removido** enquanto o vídeo estiver sendo exibido em Tela Cheia (`on && isVideoExpanded`).
+  - **Toggle `allowTouchExpand`**:
+    - `false` (padrão): 100% travado no Touch Shield e **esconde também o botão discreto** de expandir/recolher no canto inferior direito (expansão controlada apenas pelo `/admin`).
+    - `true`: exibe o botão discreto translúcido de expandir/recolher no canto inferior direito do container do vídeo e permite alternar TV de Tubo ↔ Tela Cheia tocando na área da tela.
+- **Relógio discreto `HH:MM` (24h)**:
+  - Dentro do container do vídeo, no canto superior direito (`pointer-events: none`, fonte monoespaçada, `bg-black/35 backdrop-blur-sm text-white/80 rounded-md px-2 py-0.5`), aparecendo no canto da tela da TV no Modo Quarto e indo automaticamente para o canto superior direito da tela em Tela Cheia.
+  - Usa a **hora efetiva** (`Date.now() + clockOffsetMs + (simulatedOffsetMs ?? 0)`) no fuso `state.timezone`.
+  - No modo `sleep`: permanece visível com baixa opacidade (`opacity-45`) como relógio de cabeceira.
+  - Visível somente quando `state.showClock === true`.
+- **Painel `/admin`**:
+  - `RemoteControl.tsx`: botão `"Modo TV / Tela Cheia"` (exibindo estado claro + `aria-pressed={state.videoExpanded}`) chamando `POST ${BASE_PATH}/api/control { videoExpanded }`.
+  - `SettingsTab.tsx` (aba `Horários`): toggles acessíveis (`>= 44px`) `"Exibir relógio na tela"` (`showClock`) e `"Permitir toque para Tela Cheia"` (`allowTouchExpand`) chamando `PUT ${BASE_PATH}/api/settings`.
+- **Formatação de textos**: todos os componentes em `web/src/**` ajustados (`min-w-0`, `overflow-hidden`, `break-words`, `truncate`, `flex-wrap`) para nenhum texto ou rótulo sair das bordas em 360px/390px ou desktop.
 
-### Protegidas (`Authorization: Bearer <token>`; ausente/inválido/expirado → `401`)
-Toda mutação bem-sucedida incrementa `settings.version` e faz broadcast `{ type: "state", ... }` no WebSocket.
-
-- `POST /api/control` (`{ mode?: "auto" | "day" | "night" | "live" | "sleep", muted?: boolean, sleepAfterCurrent?: boolean }`) → calcula `modeUntil` conforme motor linear → `200 { serverTimeMs, state, videos }` | `400`.
-- `POST /api/control/skip` → soma `remainingSeconds + 1` ao `clock_offset_sec` → `200 { serverTimeMs, state, videos }` | `409`.
-- `POST /api/import` (`{ text: string, grid: "day" | "night" | "live" }`):
-  - Aceita 1 ou vários links separados por linha, espaço ou vírgula: `watch?v=`, `youtu.be/`, `/live/ID`, `/shorts/ID`, `/embed/ID`, `/playlist?list=` (pagina de 50 em 50 até 500 itens) e ID puro de 11 caracteres.
-  - `list=RD...` (mix/rádio): ignora a lista, importa só o vídeo principal e conta em `ignoredMixes`.
-  - `@canal/live` ou `channel/.../live`: recusa em `errors` com `"Link de canal /live não tem ID fixo, cole o link do vídeo da live."`.
-  - Metadados via `videos.list?part=snippet,contentDetails,status` em lotes de 50; thumbnail na ordem `medium`, `high`, `default` (fallback `hqdefault.jpg`).
-  - Lives (`liveBroadcastContent` = `'live'` ou `'upcoming'` ou duração `PT0S`/`P0D` marcada como live) vão para `grid = 'live'` (`movedToLive` se coladas em `day`/`night`); vídeo gravado colado em `live` vai para `grid = 'day'`.
-  - Bloqueado (`status.embeddable === false` ou `status.privacyStatus === 'private'`) entra na grade com `enabled = 0, embeddable = 0` e conta em `blocked`.
-  - Duplicado na mesma grade é ignorado e conta em `duplicates`.
-  - IDs ausentes da resposta da API vão para `notFound` (array de IDs/strings).
-  - Resposta `201`: `{ added: number, blocked: number, duplicates: number, movedToLive: number, ignoredMixes: number, errors: string[], notFound: string[], state: PublicState, videos: Video[] }`.
-  - `400` para `text` vazio ou `grid` inválido; `503` sem `YOUTUBE_API_KEY`; `502` falha da YouTube API.
-- `PATCH /api/videos/:id` (`{ enabled: boolean }`) → `200 { video, state, videos }` (`400` se ID inválido, payload inválido ou tentar habilitar vídeo com `embeddable === false`) | `404`.
-- `PUT /api/videos/reorder` (`{ grid: "day" | "night" | "live", ids: number[] }`) → valida conjunto exato de IDs daquela grade e atualiza `position = 0..N-1` atomicamente em transação → `200 { state, videos }` | `400`.
-- `DELETE /api/videos/:id` → remove e recompacta `position = 0..N-1` naquela grade atomicamente → `200 { state, videos }` | `400` | `404`.
-- `PUT /api/settings` (`{ dayStart?, nightStart?, sleepStart?, childName?, simulatedTimeIso?: string | null }`):
-  - Valida `HH:MM` (`00:00`..`23:59`), `childName` não vazio (`<= 60` chars), `simulatedTimeIso` ISO-8601 válida (calcula `simulated_offset_ms = Date.parse(iso) - realNowMs`) ou `null` (volta ao relógio real).
-  - Resposta `200 { state, videos }` | `400`.
-- `PUT /api/pin` (`{ current: string, next: string }`):
-  - Rate limit 5 tentativas / 15 min por IP → `429`.
-  - Valida ambos 4 dígitos (`400`), confere `current` (`401`), grava hash scrypt em `settings.pin_hash` → `200 { ok: true }`.
-
-### Rotas `/api/*` desconhecidas e estáticos SPA
-- Mantidos: `/api/*` desconhecidas → `404 { error: "Not Found" }`; estáticos de `STATIC_DIR` com fallback SPA para `index.html` (precedência para `/health`, `/api/*` e `/ws`).
-
-## WebSocket (`/ws`)
-- `GET /ws?role=player` (público) ou `GET /ws?role=admin&token=<token>`.
-- Token ausente ou inválido para `role=admin` fecha a conexão com código **`4401`**.
-- Ping a cada 30 s (keep-alive Cloudflare).
-- **Servidor → todos** (na conexão e a cada mutação):
-  ```json
-  { "type": "state", "serverTimeMs": 1734480000000, "state": { /* PublicState */ }, "videos": [] }
-  ```
-- **Servidor → admins** (na conexão e quando status/presença do player mudar):
-  ```json
-  { "type": "status", "online": true, "now": null }
-  ```
-- **Player → servidor**:
-  - `{ "type": "status", "now": NowPlayingStatus | null }` (enviado a cada 5 s)
-  - `{ "type": "ended", "youtubeId": "..." }` (se `sleepAfterCurrent` ativo → muda para `sleep` até próximo `dayStart`, zera flag e faz broadcast)
-  - `{ "type": "embedError", "youtubeId": "...", "code": 150 }` (códigos `100`, `101`, `150`: vídeo gravado → `embeddable = 0, enabled = 0` no banco + broadcast; live → quarentena 10 min em `liveQuarantineUntil` + broadcast).
-
-## Testabilidade (`server/src/app.ts`)
-- `AppOptions` aceita opcionalmente `now?: () => number`, `youtube?: YoutubeClient`, `youtubeFetch`, `adminPin?: string`, `sessionSecret?: string`, `timezone?: string`, permitindo testes 100% isolados sem rede nem dependência de variáveis globais.
-
-## Front-end (`web/`)
-- **Proxy Vite (`web/vite.config.ts`)**: proxy de `/health`, `/api` e `/ws` (`ws: true`) para `VITE_API_TARGET`.
-- **Rotas (History API + `import.meta.env.BASE_URL`)**:
-  - `/` → Tela da criança (`PlayerPage`).
-  - `/admin` → Painel dos pais (`AdminPage`).
-  - `/grade` → redireciona automaticamente para `/admin` (`history.replaceState`).
-- **Tempo real (`web/src/lib/useRealtime.ts`)**:
-  - Conecta em `/ws?role=player` ou `/ws?role=admin&token=...`, reconecta com backoff exponencial até 30 s.
-  - Em fechamento `4401`, limpa token do `localStorage` e volta para a tela de login PIN.
-  - No player, salva último `{ state, videos, clockOffsetMs }` em `localStorage` (`tutotv:state-cache:v1`) para continuidade offline.
-- **Tela da criança (`/`)**:
-  - **Nunca** exibe link/botão visível para `/admin`, nem dica de PIN padrão.
-  - **Tela de Dormir (`SleepScreen`)** quando `effectiveMode === 'sleep'`: tema escuro quente, lua "respirando", estrelas piscando, `"A TutoTV foi dormir"` / `"Boa noite, {childName}"`, player pausado, Wake Lock liberado, **sem** seletor de canal.
-  - **Standby** (tema Dia claro/suave ou Noite escuro/quente conforme turno) com pílula `"{Canal} · Agora: {título}"`, **seletor de canal curado** (`Auto`, `Dia`, `Noite`, `Lives 24h` — mostrando apenas canais com vídeos tocáveis) e botão único grande `"Ligar TV"`.
-  - **Player fullscreen**: touch-shield, `pointer-events: none` no iframe, cortina preta de carregamento (`loading-curtain` até `PLAYING + 1s`), cortina preta no `ENDED` (`ended-curtain`), OSD translúcido colorido por canal (Dia amarelo, Noite lavanda, Ao vivo rosa, 3,5 s), controle de `muted` remoto (`mute()`/`unMute()`), Wake Lock, envio WS (`status` 5 s, `ended`, `embedError`) e **seletor discreto de canal curado** acima do touch-shield (alterna localmente entre canais curados disponíveis enquanto fora de `sleep`; comandos manuais dos pais prevalecem e atualizam a seleção).
-  - **Acesso oculto (canto superior esquerdo 3 s, anel só após 1,5 s)** → abre **Modal de PIN (`PinModal`)** com teclado numérico de 4 dígitos (sem dica de PIN) → `POST /api/auth` → salva token, sai do fullscreen e navega para `/admin`.
-- **Painel dos pais (`/admin`, tema Catppuccin Mocha, mobile-first 360px e desktop)**:
-  - Paleta Catppuccin Mocha: base `#1e1e2e`, mantle `#181825`, crust `#11111b`, surface0 `#313244`, surface1 `#45475a`, overlay0 `#6c7086`, subtext0 `#a6adc8`, text `#cdd6f4`, mauve `#cba6f7`, green `#a6e3a1`, yellow `#f9e2af`, peach `#fab387`, red `#f38ba8`, blue `#89b4fa`.
-  - Sem token (ou após 401 / WS 4401) → exibe login com teclado numérico de PIN (`PinPad`).
-  - Autenticado → cabeçalho (`Tablet online/offline`, `"Abrir TV"`, `"Sair"`), **Controle Remoto** (o que está passando + barra de progresso + `"AO VIVO"` / `"live caiu"`, modos `Auto`/`Dia`/`Noite`/`Live`/`Dormir` + `"Manual até HH:MM, depois volta ao Auto"`, botões `Mudo`, `Pular`, `"Desligar ao fim"`), **4 abas** (`Dia`, `Noite`, `Lives 24h`, `Horários`) e toast discreto.
-  - Abas de grade: importador multi-link/playlist com resumo detalhado (`added`, `blocked`, `duplicates`, `movedToLive`, `ignoredMixes`, `notFound`, `errors`), contagem + duração do loop, lista com thumbnail, título, canal, duração, etiqueta `"Bloqueado"` (chave desativada se `embeddable=false`), `Subir`/`Descer`, chave Ativar/Desativar e Remover com confirmação inline na página (sem `window.confirm`).
-  - Aba `Horários`: campos `dayStart`, `nightStart`, `sleepStart`, `childName`, **Simulador de relógio** (definir data/hora + botão `"Voltar ao horário real"`) e **Troca de PIN** (`current` + `next`).
-
-## Container (`Dockerfile` multi-stage na raiz)
-- Mantido da Run 1 (`node:22-slim`, copiando `server/migrations` e `web/dist`).
+## Container, Docker Compose e Documentação
+- **`Dockerfile`**: multi-stage em `node:22-bookworm-slim` com `tzdata` e `tini`, rodando como usuário não-root `node`, diretório `/data` com dono `node`, `VOLUME /data`, `ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0 DB_PATH=/data/tutotv.db STATIC_DIR=/app/web/dist TZ=America/Sao_Paulo BASE_PATH=/tutotv`, `HEALTHCHECK` consultando `/healthz`, `ENTRYPOINT ["/usr/bin/tini", "--"]`, `CMD ["node", "server/dist/index.js"]`.
+- **`docker-compose.yml`**: porta `127.0.0.1:3000:3000`, volume nomeado `tutotv-data:/data`, env obrigatórias `${YOUTUBE_API_KEY:?...}`, `${ADMIN_PIN:?...}`, `${SESSION_SECRET:?...}`, `TZ=${TZ:-America/Sao_Paulo}`, `BASE_PATH=${BASE_PATH:-/tutotv}`, `restart: unless-stopped`.
+- **`README.md`**: documentação completa em pt-BR (local, Docker Compose, `.env`, onde colocar `bg-room-day.gif` e `bg-room-night.gif` + calibração de `TV_SCREEN_BOUNDS`, proxy Caddy/Nginx com WebSocket, Cloudflare Access para `/tutotv/admin*`, backup do SQLite e guia de Fixação de app no Android + Fully Kiosk).
