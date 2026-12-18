@@ -14,7 +14,7 @@ export function SleepScreen({ showClock = false, nowMs = 0, timezone = "America/
         src={`${import.meta.env.BASE_URL}sleeping.jpeg`}
         alt=""
         draggable={false}
-        className="h-full w-full select-none object-cover"
+        className="h-full w-full select-none object-contain landscape:object-cover"
       />
       {showClock && <VideoClock nowMs={nowMs} timezone={timezone} dim theme="night" />}
     </section>

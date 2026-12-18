@@ -315,7 +315,7 @@ describe("Tela de Dormir", () => {
     expect(sleep).toHaveClass("fixed", "inset-0", "bg-[#050814]");
     const img = sleep.querySelector("img")!;
     expect(img.getAttribute("src")).toMatch(/sleeping\.jpeg$/);
-    expect(img).toHaveClass("object-cover");
+    expect(img).toHaveClass("object-contain", "landscape:object-cover");
     expect(screen.queryByText("A TutoTV foi dormir")).toBeNull();
     expect(screen.queryByText(/Boa noite/)).toBeNull();
     expect(screen.queryByTestId("channel-picker")).toBeNull();
@@ -465,6 +465,10 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
     expect(screen.getByTestId("room-camera").style.transform).toBe("none");
     expect(screenEl()).toHaveClass("fixed", "inset-0");
+    // will-change: transform (classe room-camera) também cria containing block para `fixed`.
+    expect(screen.getByTestId("room-camera")).not.toHaveClass("room-camera");
+    expect(screen.getByTestId("room-camera").style.transform).toBe("none");
+    expect(screen.getByTestId("room-camera").style.willChange).toBe("");
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
     expect(screen.getByTestId("room-camera").style.transform).toMatch(/^translate\(.*\) scale\(/);
   });
@@ -566,6 +570,9 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     vi.setSystemTime(aligned(22, 0, 150, 0));
     await mountReady([A, B], mkState({ videoExpanded: true }));
     expect(screen.getByTestId("sleep-screen")).toHaveClass("fixed", "inset-0");
+    const sleepImg = screen.getByTestId("sleep-screen").querySelector("img")!;
+    expect(sleepImg).toHaveClass("object-contain", "landscape:object-cover");
+    expect(sleepImg).not.toHaveClass("object-cover");
     expect(screenEl()).not.toHaveClass("fixed");
     expect(screen.getByTestId("room")).toHaveAttribute("data-theme", "night");
     expect(roomSrc()).toMatch(/bg-room-night\.png$/);

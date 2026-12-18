@@ -581,7 +581,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
               <div
                 data-testid="room-camera"
                 data-zoomed={zoomed}
-                className="room-camera absolute inset-0"
+                className={expanded ? "absolute inset-0" : "room-camera absolute inset-0"}
                 style={{
                   transformOrigin: ZOOM_ORIGIN,
                   transform: zoomed && !expanded ? `translate(${camera.tx}px, ${camera.ty}px) scale(${camera.zoom})` : "none",
