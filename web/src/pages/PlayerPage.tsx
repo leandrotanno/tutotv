@@ -19,15 +19,41 @@ import {
 } from "../lib/youtubePlayer";
 
 /**
- * Posição e tamanho da tela da TV de tubo dentro do cenário 16:9 (bg-room-day.gif / bg-room-night.gif),
+ * Posição e tamanho da tela da TV de tubo dentro do cenário 16:9 (bg-room-day.png / bg-room-night.png),
  * em porcentagem do cenário. Ajuste estes valores para calibrar o vídeo sobre a TV da imagem.
  */
 export const TV_SCREEN_BOUNDS = { top: "28.6%", left: "38.9%", width: "22.2%", height: "29.7%" };
 
-/** Quanto a câmera aproxima do quarto até enquadrar a moldura da TV (origem do zoom = centro da tela da TV). */
-const ROOM_ZOOM = 2.2;
+/** Zoom máximo da câmera (desktop/paisagem); em telas estreitas o zoom diminui para a TV inteira caber. */
+export const ROOM_ZOOM_MAX = 2.2;
+/** Fração máxima da viewport que a tela da TV ocupa quando enquadrada. */
+const TV_FILL = 0.9;
 const pct = (v: string) => parseFloat(v);
-const ZOOM_ORIGIN = `${pct(TV_SCREEN_BOUNDS.left) + pct(TV_SCREEN_BOUNDS.width) / 2}% ${pct(TV_SCREEN_BOUNDS.top) + pct(TV_SCREEN_BOUNDS.height) / 2}%`;
+const TV_CX = pct(TV_SCREEN_BOUNDS.left) + pct(TV_SCREEN_BOUNDS.width) / 2;
+const TV_CY = pct(TV_SCREEN_BOUNDS.top) + pct(TV_SCREEN_BOUNDS.height) / 2;
+const ZOOM_ORIGIN = `${TV_CX}% ${TV_CY}%`;
+
+/**
+ * Câmera responsiva: o quarto cobre a viewport (cover) e a câmera aproxima na TV com um zoom que
+ * mantém a tela da TV inteira visível, centralizando-a na viewport sem deixar faixas vazias nas bordas.
+ */
+export function computeCamera(vw: number, vh: number) {
+  const roomW = Math.max(vw, (vh * 16) / 9);
+  const roomH = (roomW * 9) / 16;
+  const tvW = (roomW * pct(TV_SCREEN_BOUNDS.width)) / 100;
+  const tvH = (roomH * pct(TV_SCREEN_BOUNDS.height)) / 100;
+  const zoom = Math.max(1, Math.min(ROOM_ZOOM_MAX, (vw * TV_FILL) / tvW, (vh * TV_FILL) / tvH));
+  const ox = (roomW * TV_CX) / 100;
+  const oy = (roomH * TV_CY) / 100;
+  // viewport (centrada no quarto) em coordenadas do quarto
+  const vpL = (roomW - vw) / 2;
+  const vpT = (roomH - vh) / 2;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  // translação desejada: centro da TV -> centro da viewport; limitada para o quarto ampliado ainda cobrir a viewport
+  const tx = clamp(roomW / 2 - ox, vpL + vw - ox - zoom * (roomW - ox), vpL - ox + zoom * ox);
+  const ty = clamp(roomH / 2 - oy, vpT + vh - oy - zoom * (roomH - oy), vpT - oy + zoom * oy);
+  return { zoom, tx, ty };
+}
 
 /** Escala do iframe lógico 1920x1080 dentro da tela da TV (fallback sem medição: jsdom/sem ResizeObserver). */
 function estimateFit(expanded: boolean): number {
@@ -67,7 +93,7 @@ function Shell({ children }: { children: ReactNode }) {
 
 const PILL_LABEL = { day: "Dia", night: "Noite", live: "Ao vivo" } as const;
 
-/** Cenário de fallback (CSS) enquanto o .gif do quarto não existe ou falha ao carregar. */
+/** Cenário de fallback (CSS) enquanto a imagem (.png) do quarto não existe ou falha ao carregar. */
 function RoomFallback({ night }: { night: boolean }) {
   const b = TV_SCREEN_BOUNDS;
   return (
@@ -103,6 +129,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   const [loading, setLoading] = useState(false);
   const [osd, setOsd] = useState<{ title: string; channel: "day" | "night" | "live" } | null>(null);
   const [standbyFading, setStandbyFading] = useState(false);
+  const [viewport, setViewport] = useState(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }));
   const [fit, setFit] = useState(() => estimateFit(false));
   const [isVideoExpanded, setIsVideoExpanded] = useState(false);
   const [roomImgFailed, setRoomImgFailed] = useState<Record<string, boolean>>({});
@@ -118,6 +145,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   const mountPlayer = status === "ready" && anyPlayable;
   const zoomed = on && !sleeping;
   const expanded = zoomed && isVideoExpanded;
+  const camera = computeCamera(viewport.w, viewport.h);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const tvRef = useRef<HTMLDivElement>(null);
@@ -142,6 +170,12 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   quarantineRef.current = quarantine;
   excludedRef.current = excluded;
   sendRef.current = send;
+
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth || 1280, h: window.innerHeight || 720 });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // Enquadra o iframe lógico (1920x1080) dentro da tela da TV via transform: scale.
   useEffect(() => {
@@ -550,7 +584,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
                 className="room-camera absolute inset-0"
                 style={{
                   transformOrigin: ZOOM_ORIGIN,
-                  transform: zoomed && !expanded ? `scale(${ROOM_ZOOM})` : "none",
+                  transform: zoomed && !expanded ? `translate(${camera.tx}px, ${camera.ty}px) scale(${camera.zoom})` : "none",
                   // Em Tela Cheia o container não pode manter transform (o `fixed` do tv-screen dependeria dele).
                   transition: expanded ? "none" : undefined,
                 }}
@@ -613,21 +647,32 @@ export function PlayerPage({ onOpenAdmin }: Props) {
                     className="pointer-events-none absolute inset-0 z-[12] rounded-[inherit]"
                     style={{ boxShadow: "inset 0 0 6vmin 1vmin rgba(0,0,0,0.55), inset 0 0 1.5vmin rgba(255,255,255,0.08)" }}
                   />
-                  {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} theme={theme} />}
-                  {showClock && on && !sleeping && (
-                    <VideoClock nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)} timezone={state.timezone} theme={theme} />
-                  )}
-                  {allowTouch && on && !sleeping && (
-                    <button
-                      type="button"
-                      data-testid="expand-toggle"
-                      aria-label={expanded ? "Voltar para o Modo TV" : "Expandir para Tela Cheia"}
-                      onClick={toggleExpand}
-                      className="absolute bottom-2 right-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/40 text-lg text-white/70 backdrop-blur-sm hover:bg-black/60 hover:text-white focus-visible:text-white"
-                    >
-                      <span aria-hidden="true">{expanded ? "⤡" : "⤢"}</span>
-                    </button>
-                  )}
+                  {/* Camada de HUD: compensa o zoom da câmera para OSD/relógio/botão manterem tamanho de tela. */}
+                  <div
+                    data-testid="tv-hud"
+                    className="pointer-events-none absolute left-0 top-0 z-20"
+                    style={
+                      zoomed && !expanded
+                        ? { width: `${camera.zoom * 100}%`, height: `${camera.zoom * 100}%`, transform: `scale(${1 / camera.zoom})`, transformOrigin: "0 0" }
+                        : { width: "100%", height: "100%" }
+                    }
+                  >
+                      {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} theme={theme} />}
+                      {showClock && on && !sleeping && (
+                        <VideoClock nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)} timezone={state.timezone} theme={theme} />
+                      )}
+                      {allowTouch && on && !sleeping && (
+                        <button
+                          type="button"
+                          data-testid="expand-toggle"
+                          aria-label={expanded ? "Voltar para o Modo TV" : "Expandir para Tela Cheia"}
+                          onClick={toggleExpand}
+                          className="pointer-events-auto absolute bottom-2 right-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/40 text-lg text-white/70 backdrop-blur-sm hover:bg-black/60 hover:text-white focus-visible:text-white"
+                        >
+                          <span aria-hidden="true">{expanded ? "⤡" : "⤢"}</span>
+                        </button>
+                      )}
+                  </div>
                 </div>
               </div>
             </div>

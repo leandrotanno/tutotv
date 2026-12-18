@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { PlayerPage, TV_SCREEN_BOUNDS } from "./PlayerPage";
+import { computeCamera, PlayerPage, ROOM_ZOOM_MAX, TV_SCREEN_BOUNDS } from "./PlayerPage";
 import { setYouTubeApiLoader } from "../lib/youtubePlayer";
 import { STATE_CACHE_KEY } from "../lib/useRealtime";
 import type { PublicState, Video } from "../lib/types";
@@ -454,7 +454,7 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     expect(cam().style.transformOrigin).toBe("50% 43.45%");
     powerOn();
     expect(cam()).toHaveAttribute("data-zoomed", "true");
-    expect(cam().style.transform).toMatch(/^scale\(/);
+    expect(cam().style.transform).toMatch(/^translate\(.*\) scale\(/);
     expect(cam()).toHaveClass("room-camera");
     expect(screenEl()).not.toHaveClass("fixed");
   });
@@ -466,7 +466,7 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     expect(screen.getByTestId("room-camera").style.transform).toBe("none");
     expect(screenEl()).toHaveClass("fixed", "inset-0");
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
-    expect(screen.getByTestId("room-camera").style.transform).toMatch(/^scale\(/);
+    expect(screen.getByTestId("room-camera").style.transform).toMatch(/^translate\(.*\) scale\(/);
   });
 
   it("sem seletor de canal em nenhum modo (Standby, Quarto, Tela Cheia, Sem programação)", async () => {
@@ -570,6 +570,79 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     expect(screen.getByTestId("room")).toHaveAttribute("data-theme", "night");
     expect(roomSrc()).toMatch(/bg-room-night\.png$/);
     expect(screen.queryByTestId("channel-picker")).toBeNull();
+  });
+});
+
+describe("câmera responsiva", () => {
+  const tvBox = (vw: number, vh: number) => {
+    const c = computeCamera(vw, vh);
+    const roomW = Math.max(vw, (vh * 16) / 9);
+    const roomH = (roomW * 9) / 16;
+    const w = (roomW * 0.222) * c.zoom;
+    const h = (roomH * 0.297) * c.zoom;
+    const cx = roomW * 0.5, cy = roomH * 0.4345;
+    // posição final do centro da TV na viewport
+    const px = (roomW - vw) / -2 + cx + c.tx;
+    const py = (roomH - vh) / -2 + cy + c.ty;
+    return { c, w, h, px, py };
+  };
+
+  it.each([
+    [1920, 1080], [2560, 1080], [1366, 768], [1280, 720], [844, 390], [640, 360],
+    [390, 844], [360, 640], [360, 780],
+  ])("viewport %ix%i: TV inteira visível, centralizada e sem faixas vazias", (vw, vh) => {
+    const { c, w, h, px, py } = tvBox(vw, vh);
+    expect(c.zoom).toBeGreaterThanOrEqual(1);
+    expect(c.zoom).toBeLessThanOrEqual(ROOM_ZOOM_MAX);
+    expect(w).toBeLessThanOrEqual(vw * 0.9 + 0.5);
+    expect(h).toBeLessThanOrEqual(vh * 0.9 + 0.5);
+    expect(px - w / 2).toBeGreaterThanOrEqual(-0.5);
+    expect(px + w / 2).toBeLessThanOrEqual(vw + 0.5);
+    expect(py - h / 2).toBeGreaterThanOrEqual(-0.5);
+    expect(py + h / 2).toBeLessThanOrEqual(vh + 0.5);
+    // o quarto ampliado ainda cobre a viewport (sem faixas)
+    const roomW = Math.max(vw, (vh * 16) / 9);
+    const roomH = (roomW * 9) / 16;
+    const ox = roomW * 0.5, oy = roomH * 0.4345;
+    const left = (roomW - vw) / -2 + ox + c.tx - c.zoom * ox;
+    const top = (roomH - vh) / -2 + oy + c.ty - c.zoom * oy;
+    expect(left).toBeLessThanOrEqual(0.5);
+    expect(left + c.zoom * roomW).toBeGreaterThanOrEqual(vw - 0.5);
+    expect(top).toBeLessThanOrEqual(0.5);
+    expect(top + c.zoom * roomH).toBeGreaterThanOrEqual(vh - 0.5);
+  });
+
+  it("desktop widescreen usa o zoom máximo; celular retrato reduz o zoom", () => {
+    expect(computeCamera(1920, 1080).zoom).toBe(ROOM_ZOOM_MAX);
+    expect(computeCamera(390, 844).zoom).toBeLessThan(1.5);
+  });
+
+  it("aplica o zoom da viewport, atualiza no resize e compensa a escala do HUD (OSD/relógio)", async () => {
+    const setSize = (w: number, h: number) => {
+      Object.defineProperty(window, "innerWidth", { value: w, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: h, configurable: true });
+    };
+    setSize(1280, 720);
+    await mountReady();
+    powerOn();
+    const cam = () => screen.getByTestId("room-camera");
+    expect(cam().style.transform).toContain(`scale(${ROOM_ZOOM_MAX})`);
+    const hud = screen.getByTestId("tv-hud");
+    expect(parseFloat(hud.style.transform.replace("scale(", ""))).toBeCloseTo(1 / ROOM_ZOOM_MAX, 4);
+    expect(hud.style.width).toBe(`${ROOM_ZOOM_MAX * 100}%`);
+    expect(screen.getByTestId("tv-screen")).toContainElement(hud);
+    act(() => { setSize(390, 844); window.dispatchEvent(new Event("resize")); });
+    const z = computeCamera(390, 844).zoom;
+    expect(parseFloat(cam().style.transform.split("scale(")[1])).toBeCloseTo(z, 4);
+    expect(parseFloat(screen.getByTestId("tv-hud").style.transform.replace("scale(", ""))).toBeCloseTo(1 / z, 4);
+    setSize(1024, 768);
+  });
+
+  it("em Tela Cheia o HUD não é compensado", async () => {
+    const { ws } = await mountReady();
+    powerOn();
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
+    expect(screen.getByTestId("tv-hud").style.transform).toBe("");
   });
 });
 
