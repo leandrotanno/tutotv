@@ -1,0 +1,12 @@
+{
+  "name": "TutoTV",
+  "short_name": "TutoTV",
+  "description": "TV linear com cara de anos 90.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1a1033",
+  "theme_color": "#1a1033",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
