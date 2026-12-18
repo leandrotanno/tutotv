@@ -14,6 +14,8 @@ export interface AppOptions {
   youtube?: YoutubeClient;
   /** Fetch injetável para o cliente real do YouTube (testes). */
   youtubeFetch?: Parameters<typeof createYoutubeClient>[1];
+  /** Relógio injetável (testes). Default: Date.now. */
+  now?: () => number;
 }
 
 function isDirectory(path: string | undefined): path is string {
@@ -26,6 +28,7 @@ export function buildApp({
   logger = false,
   youtube,
   youtubeFetch,
+  now = Date.now,
 }: AppOptions): FastifyInstance {
   migrateUp(db);
   const app = Fastify({ logger });
@@ -42,6 +45,7 @@ export function buildApp({
 
   registerScheduleRoutes(app, {
     db,
+    now,
     getClient: () => {
       if (youtube) return youtube;
       const key = process.env.YOUTUBE_API_KEY;

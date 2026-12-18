@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { FastifyInstance } from "fastify";
+import { computeLinearTarget } from "./linear.js";
 import {
   PLAYLIST_LIMIT,
   SKIP_MESSAGES,
@@ -67,9 +68,11 @@ export interface ScheduleRouteOptions {
   db: Database.Database;
   /** Cliente injetado (testes). Se ausente, é criado via `getClient` quando houver chave. */
   getClient: () => YoutubeClient | null;
+  /** Relógio injetável (testes). Default: Date.now. */
+  now?: () => number;
 }
 
-export function registerScheduleRoutes(app: FastifyInstance, { db, getClient }: ScheduleRouteOptions) {
+export function registerScheduleRoutes(app: FastifyInstance, { db, getClient, now = Date.now }: ScheduleRouteOptions) {
   const listRows = db.prepare("SELECT * FROM schedule_items ORDER BY position ASC, id ASC");
 
   function readSchedule() {
@@ -88,6 +91,19 @@ export function registerScheduleRoutes(app: FastifyInstance, { db, getClient }: 
   }
 
   app.get("/api/schedule", async () => readSchedule());
+
+  app.get("/api/now-playing", async (_req, reply) => {
+    const serverTimeMs = now();
+    const { items, totalDurationSeconds } = readSchedule();
+    const target = computeLinearTarget(items, serverTimeMs);
+    reply.header("Cache-Control", "no-store");
+    return {
+      serverTimeMs,
+      totalDurationSeconds,
+      items,
+      nowPlaying: target ? { item: items[target.index], ...target } : null,
+    };
+  });
 
   app.post("/api/schedule/import", async (req, reply) => {
     const body = req.body as { url?: unknown } | null | undefined;
