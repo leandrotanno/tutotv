@@ -275,6 +275,13 @@ export class Core {
     });
   }
 
+  /** `videoExpanded` do player (toque na TV): só vale com allow_touch_expand=1. */
+  handleVideoExpanded(expanded: boolean): boolean {
+    if (this.settings().allow_touch_expand !== 1) return false;
+    this.mutate(() => this.updateSettings({ video_expanded: expanded ? 1 : 0 }));
+    return true;
+  }
+
   /** `ended` do player: com sleepAfterCurrent ativo, dorme até o próximo dayStart. */
   handleEnded(): boolean {
     const s = this.settings();

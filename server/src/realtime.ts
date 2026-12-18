@@ -117,6 +117,8 @@ export function registerRealtime(
           broadcastStatus();
         } else if (msg.type === "ended") {
           if (typeof msg.youtubeId === "string") core.handleEnded();
+        } else if (msg.type === "videoExpanded") {
+          if (typeof msg.expanded === "boolean") core.handleVideoExpanded(msg.expanded);
         } else if (msg.type === "embedError") {
           if (typeof msg.youtubeId === "string" && EMBED_ERROR_CODES.has(msg.code)) {
             core.handleEmbedError(msg.youtubeId);

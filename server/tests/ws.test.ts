@@ -242,6 +242,51 @@ describe("WebSocket /ws", () => {
   });
 });
 
+describe("WebSocket videoExpanded (toque na TV)", () => {
+  it("com allowTouchExpand=true atualiza videoExpanded, incrementa version e faz broadcast ao admin", async () => {
+    ctx = await makeCtx();
+    await listen();
+    expect((await ctx.admin("PUT", "/api/settings", { allowTouchExpand: true })).status).toBe(200);
+    const a = await connect(`/ws?role=admin&token=${ctx.token}`);
+    const first = await a.next(isState);
+    const p = await connect("/ws?role=player");
+    p.send({ type: "videoExpanded", expanded: true });
+    const m = await a.next((x) => x.type === "state" && x.state.videoExpanded === true);
+    expect(m.state.version).toBeGreaterThan(first.state.version);
+    p.send({ type: "videoExpanded", expanded: false });
+    await a.next((x) => x.type === "state" && x.state.videoExpanded === false && x.state.version > m.state.version);
+  });
+
+  it("com allowTouchExpand=false é ignorado: sem mudança de estado nem broadcast", async () => {
+    ctx = await makeCtx();
+    await listen();
+    const a = await connect(`/ws?role=admin&token=${ctx.token}`);
+    await a.next(isState);
+    const p = await connect("/ws?role=player");
+    await a.next(status(true));
+    const before = a.msgs.filter(isState).length;
+    p.send({ type: "videoExpanded", expanded: true });
+    await delay(150);
+    expect(a.msgs.filter(isState).length).toBe(before);
+    expect(a.msgs.filter(isState).every((x) => x.state.videoExpanded === false)).toBe(true);
+  });
+
+  it("expanded não booleano é ignorado mesmo com allowTouchExpand=true", async () => {
+    ctx = await makeCtx();
+    await listen();
+    await ctx.admin("PUT", "/api/settings", { allowTouchExpand: true });
+    const a = await connect(`/ws?role=admin&token=${ctx.token}`);
+    await a.next(isState);
+    const p = await connect("/ws?role=player");
+    await a.next(status(true));
+    const before = a.msgs.filter(isState).length;
+    p.send({ type: "videoExpanded", expanded: "true" });
+    p.send({ type: "videoExpanded" });
+    await delay(150);
+    expect(a.msgs.filter(isState).length).toBe(before);
+  });
+});
+
 describe("/ws não cai no fallback SPA", () => {
   it("GET /ws sem upgrade não devolve index.html", async () => {
     ctx = await makeCtx();
