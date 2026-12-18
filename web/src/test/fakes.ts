@@ -13,6 +13,8 @@ export const mkVideo = (id: number, over: Partial<Video> = {}): Video => ({
   isLive: false,
   embeddable: true,
   enabled: true,
+  playlistId: null,
+  playlistTitle: null,
   position: id,
   createdAt: "2026-12-18T01:00:00.000Z",
   updatedAt: "2026-12-18T01:00:00.000Z",
@@ -96,6 +98,9 @@ export class FakePlayer {
   mute = vi.fn();
   unMute = vi.fn();
   destroy = vi.fn();
+  setPlaybackQualityRange = vi.fn();
+  setPlaybackQuality = vi.fn();
+  unloadModule = vi.fn();
   getCurrentTime = vi.fn(() => this.time);
   getPlayerState = vi.fn(() => this.state);
   constructor(public el: HTMLElement, public opts: YTPlayerOptions) {
@@ -103,6 +108,7 @@ export class FakePlayer {
   }
   ready() { act(() => this.opts.events.onReady?.()); }
   emitState(data: number) { act(() => this.opts.events.onStateChange?.({ data })); }
+  apiChange() { act(() => this.opts.events.onApiChange?.()); }
   emitError(data: number) { act(() => this.opts.events.onError?.({ data })); }
 }
 

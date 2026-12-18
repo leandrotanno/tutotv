@@ -1,56 +1,78 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export const RING_DELAY_MS = 1500;
 export const UNLOCK_MS = 3000;
 
 interface Props {
   onUnlock: () => void;
+  /** Paleta: Dia usa Gruvbox Light; Noite/Dormir usam o tema escuro. */
+  theme?: "day" | "night";
 }
 
-/** Área invisível (canto superior esquerdo): segurar 3 s abre o modal de PIN. */
-export function HiddenParentHotspot({ onUnlock }: Props) {
-  const [ring, setRing] = useState(false);
-  const ringTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+const PALETTE = {
+  day: { button: "border-[#d5c4a1] bg-[#ebdbb2]/90 text-[#665c54] hover:bg-[#f2e5bc]", ring: "#b57614", track: "#d5c4a1" },
+  night: { button: "border-white/30 bg-black/40 text-white/70 hover:bg-black/60", ring: "#ffd23f", track: "rgb(255 255 255 / 0.2)" },
+} as const;
+
+/** Botão redondo discreto (canto inferior esquerdo): segurar 3 s sai do fullscreen e abre o /admin. */
+export function HiddenParentHotspot({ onUnlock, theme = "night" }: Props) {
+  const [holding, setHolding] = useState(false);
   const unlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onUnlockRef = useRef(onUnlock);
   onUnlockRef.current = onUnlock;
+  const colors = PALETTE[theme];
 
   const cancel = useCallback(() => {
-    if (ringTimer.current) clearTimeout(ringTimer.current);
     if (unlockTimer.current) clearTimeout(unlockTimer.current);
-    ringTimer.current = null;
     unlockTimer.current = null;
-    setRing(false);
+    setHolding(false);
   }, []);
 
   useEffect(() => cancel, [cancel]);
 
   const start = () => {
     cancel();
-    ringTimer.current = setTimeout(() => setRing(true), RING_DELAY_MS);
+    setHolding(true);
     unlockTimer.current = setTimeout(() => {
       cancel();
+      try {
+        void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
+      } catch {
+        /* sem fullscreen */
+      }
       onUnlockRef.current();
     }, UNLOCK_MS);
   };
 
   return (
-    <div
+    <button
+      type="button"
       data-testid="hidden-parent-hotspot"
-      aria-hidden="true"
-      className="fixed left-0 top-0 z-50 h-16 w-16 touch-none select-none"
+      data-theme={theme}
+      aria-label="Painel dos pais: segure por 3 segundos"
+      className={`fixed bottom-3 left-3 z-50 flex h-12 w-12 touch-none select-none items-center justify-center rounded-full border text-lg backdrop-blur-sm ${colors.button}`}
       onPointerDown={start}
       onPointerUp={cancel}
       onPointerCancel={cancel}
       onPointerLeave={cancel}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {ring && (
-        <svg data-testid="hidden-parent-ring" viewBox="0 0 36 36" className="m-3 h-10 w-10 -rotate-90 opacity-70">
-          <circle cx="18" cy="18" r="15" fill="none" stroke="rgb(255 255 255 / 0.2)" strokeWidth="3" />
-          <circle cx="18" cy="18" r="15" fill="none" className="hp-ring-progress" strokeWidth="3" strokeLinecap="round" />
+      <span aria-hidden="true">⚙</span>
+      {holding && (
+        <svg data-testid="hidden-parent-ring" viewBox="0 0 36 36" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90">
+          <circle cx="18" cy="18" r="16" fill="none" stroke={colors.track} strokeWidth="2.5" />
+          <circle
+            cx="18"
+            cy="18"
+            r="16"
+            fill="none"
+            data-testid="hidden-parent-progress"
+            className="hp-ring-progress"
+            stroke={colors.ring}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
         </svg>
       )}
-    </div>
+    </button>
   );
 }

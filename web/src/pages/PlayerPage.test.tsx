@@ -73,7 +73,9 @@ describe("estados de /", () => {
     await mountReady([]);
     expect(screen.getByText("Sem programação agora")).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    // só resta o botão redondo discreto dos pais
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("data-testid"))).toEqual(["hidden-parent-hotspot"]);
     expect(FakePlayer.instances).toHaveLength(0);
   });
 
@@ -113,14 +115,17 @@ describe("estados de /", () => {
 });
 
 describe("Standby", () => {
-  it("tema Dia, pílula com canal, seletor curado só com canais tocáveis e botão 'Ligar TV'", async () => {
+  it("tema Dia (Gruvbox Light), pílula com canal, sem seletor de canal e botão 'Ligar TV'", async () => {
     await mountReady([A, B, N]);
-    expect(screen.getByTestId("standby")).toHaveAttribute("data-theme", "day");
+    const standby = screen.getByTestId("standby");
+    expect(standby).toHaveAttribute("data-theme", "day");
+    expect(standby).toHaveClass("bg-[#fbf1c7]", "text-[#3c3836]");
     expect(pill()).toBe("Dia · Agora: Vídeo 1");
-    const picker = within(screen.getByTestId("channel-picker"));
-    expect(picker.getAllByRole("button").map((b) => b.textContent)).toEqual(["Auto", "Dia", "Noite"]);
-    expect(picker.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Canal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
     expect(screen.getByRole("button", { name: "Ligar TV" })).toBeInTheDocument();
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveAttribute("data-theme", "day");
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByText(/admin|pin|1234/i)).toBeNull();
   });
@@ -129,26 +134,27 @@ describe("Standby", () => {
     vi.setSystemTime(aligned(19, 0, 60, 10));
     await mountReady([A, N]);
     expect(screen.getByTestId("standby")).toHaveAttribute("data-theme", "night");
+    expect(screen.getByTestId("standby")).toHaveClass("bg-[#1f1530]");
     expect(pill()).toBe("Noite · Agora: Vídeo Noite");
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveAttribute("data-theme", "night");
   });
 
-  it("mostra 'Lives 24h' quando há live tocável e escolher um canal troca a pílula", async () => {
-    await mountReady([A, N, L]);
-    const picker = within(screen.getByTestId("channel-picker"));
-    expect(picker.getByRole("button", { name: "Lives 24h" })).toBeInTheDocument();
-    fireEvent.click(picker.getByRole("button", { name: "Noite" }));
+  it("o modo vem só do servidor: comando dos pais troca a pílula (sem seletor local)", async () => {
+    const { ws } = await mountReady([A, N, L]);
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, mode: "night", modeUntil: T0 + 3_600_000 }), videos: [A, N, L] });
     expect(pill()).toBe("Noite · Agora: Vídeo Noite");
-    fireEvent.click(picker.getByRole("button", { name: "Lives 24h" }));
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, mode: "live", modeUntil: T0 + 3_600_000 }), videos: [A, N, L] });
     expect(pill()).toBe("Ao vivo · Agora: Live 24h");
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
   });
 
-  it("comando manual dos pais (mode/modeUntil) volta a seleção para Auto", async () => {
-    const { ws } = await mountReady([A, N]);
-    fireEvent.click(within(screen.getByTestId("channel-picker")).getByRole("button", { name: "Noite" }));
-    expect(pill()).toMatch(/^Noite/);
-    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, mode: "day", modeUntil: T0 + 3_600_000 }), videos: [A, N] });
-    expect(pill()).toMatch(/^Dia/);
-    expect(within(screen.getByTestId("channel-picker")).getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+  it("Ligar TV desvanece o Standby (sem botão) e remove-o após a transição", async () => {
+    await mountReady();
+    powerOn();
+    expect(screen.queryByRole("button", { name: "Ligar TV" })).toBeNull();
+    expect(screen.getByTestId("standby")).toHaveClass("opacity-0", "pointer-events-none", "transition-opacity");
+    await advance(700);
+    expect(screen.queryByTestId("standby")).toBeNull();
   });
 });
 
@@ -163,18 +169,20 @@ describe("Player fullscreen", () => {
     const osd = screen.getByTestId("player-osd");
     expect(osd).toHaveAttribute("data-channel", "day");
     expect(osd).toHaveTextContent("Vídeo 1");
-    expect(screen.getByTestId("osd-dot")).toHaveStyle({ backgroundColor: "#ffd23f" });
+    expect(osd).toHaveAttribute("data-theme", "day");
+    expect(osd).toHaveClass("bg-[#fbf1c7]/90", "text-[#3c3836]");
+    expect(screen.getByTestId("osd-dot")).toHaveStyle({ backgroundColor: "#b57614" });
     expect(document.documentElement.requestFullscreen).toHaveBeenCalled();
     expect(navigator.wakeLock.request).toHaveBeenCalledWith("screen");
     await advance(3600);
     expect(screen.queryByTestId("player-osd")).toBeNull();
   });
 
-  it("cortina de carregamento some 2,5 s depois de PLAYING e o OSD reaparece; ENDED mostra ended-curtain e avisa o servidor", async () => {
+  it("cortina de carregamento some 700 ms depois de PLAYING e o OSD reaparece; ENDED mostra ended-curtain e avisa o servidor", async () => {
     const { player, ws } = await mountReady();
     powerOn();
     player.emitState(1);
-    await advance(2499);
+    await advance(699);
     expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
     expect(screen.getByTestId("player-osd")).toBeInTheDocument();
     await advance(1);
@@ -189,28 +197,26 @@ describe("Player fullscreen", () => {
     expect(ws.messages("ended")).toEqual([{ type: "ended", youtubeId: "yt1" }]);
   });
 
-  it("OSD da Noite é lavanda e o da live é rosa", async () => {
-    const { player } = await mountReady([A, N, L]);
+  it("OSD da Noite é lavanda e o da live (tema Dia) é vermelho Gruvbox, vindos do modo do servidor", async () => {
+    const { player, ws } = await mountReady([A, N, L]);
     powerOn();
-    const picker = within(screen.getByTestId("channel-picker"));
-    fireEvent.click(picker.getByRole("button", { name: "Noite" }));
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, mode: "night", modeUntil: T0 + 3_600_000 }), videos: [A, N, L] });
     expect(player.loadVideoById).toHaveBeenLastCalledWith({ videoId: "yt3", startSeconds: expect.any(Number) });
     expect(screen.getByTestId("osd-dot")).toHaveStyle({ backgroundColor: "#b4befe" });
-    fireEvent.click(picker.getByRole("button", { name: "Lives 24h" }));
-    expect(screen.getByTestId("osd-dot")).toHaveStyle({ backgroundColor: "#ff3b6b" });
+    expect(screen.getByTestId("player-osd")).toHaveAttribute("data-theme", "night");
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, mode: "live", modeUntil: T0 + 3_600_000 }), videos: [A, N, L] });
+    expect(screen.getByTestId("osd-dot")).toHaveStyle({ backgroundColor: "#cc241d" }); // live às 12h: tema Dia (Gruvbox)
     expect(screen.getByTestId("player-osd")).toHaveAttribute("data-channel", "live");
   });
 
-  it("seletor curado discreto fica acima do touch-shield e troca de canal; iframe segue sem pointer-events", async () => {
-    const { player } = await mountReady([A, N]);
+  it("sem seletor de canal com o vídeo tocando; touch-shield segue ativo e o botão dos pais fica acima", async () => {
+    await mountReady([A, N]);
     powerOn();
-    const picker = screen.getByTestId("channel-picker");
-    expect(picker).toHaveClass("z-20");
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
     expect(screen.getByTestId("touch-shield")).toHaveClass("z-10");
-    fireEvent.click(within(picker).getByRole("button", { name: "Noite" }));
-    expect(player.loadVideoById).toHaveBeenLastCalledWith({ videoId: "yt3", startSeconds: expect.any(Number) });
-    fireEvent.click(within(picker).getByRole("button", { name: "Auto" }));
-    expect(player.loadVideoById).toHaveBeenLastCalledWith({ videoId: "yt1", startSeconds: 40 });
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveClass("z-50", "bottom-3", "left-3");
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveAttribute("data-theme", "day");
   });
 
   it("controla o mudo remotamente com mute()/unMute()", async () => {
@@ -302,28 +308,33 @@ describe("Player fullscreen", () => {
 });
 
 describe("Tela de Dormir", () => {
-  it("em sleep: mensagens, sem seletor de canal, sem Ligar TV e sem link", async () => {
+  it("em sleep: imagem sleeping.jpeg em tela cheia, sem texto duplicado, sem Ligar TV e sem seletor", async () => {
     vi.setSystemTime(aligned(22, 0, 150, 0));
     await mountReady([A, B, N, L]);
-    expect(screen.getByText("A TutoTV foi dormir")).toBeInTheDocument();
-    expect(screen.getByText("Boa noite, Augusto")).toBeInTheDocument();
+    const sleep = screen.getByTestId("sleep-screen");
+    expect(sleep).toHaveClass("fixed", "inset-0", "bg-[#050814]");
+    const img = sleep.querySelector("img")!;
+    expect(img.getAttribute("src")).toMatch(/sleeping\.jpeg$/);
+    expect(img).toHaveClass("object-cover");
+    expect(screen.queryByText("A TutoTV foi dormir")).toBeNull();
+    expect(screen.queryByText(/Boa noite/)).toBeNull();
     expect(screen.queryByTestId("channel-picker")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ligar TV" })).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("modo manual 'Dormir' com a TV ligada pausa o player, solta o Wake Lock e esconde o seletor", async () => {
+  it("modo manual 'Dormir' com a TV ligada pausa o player, solta o Wake Lock e cobre a tela", async () => {
     const { player, ws } = await mountReady([A, B, N]);
     powerOn();
     await advance(0);
-    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, mode: "sleep", modeUntil: Date.now() + 3_600_000, childName: "Ana" }), videos: [A, B, N] });
     expect(player.pauseVideo).toHaveBeenCalled();
     expect(wakeRelease).toHaveBeenCalled();
-    expect(screen.getByText("Boa noite, Ana")).toBeInTheDocument();
-    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    expect(screen.getByTestId("sleep-screen")).toBeInTheDocument();
+    expect(screen.queryByText(/Boa noite/)).toBeNull();
     expect(screen.queryByTestId("player-osd")).toBeNull();
     expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveAttribute("data-theme", "night");
   });
 
   it("ao acordar volta a tocar sem novo toque", async () => {
@@ -333,74 +344,54 @@ describe("Tela de Dormir", () => {
     player.loadVideoById.mockClear();
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3 }), videos: [A, B] });
     expect(player.loadVideoById).toHaveBeenCalledWith(expect.objectContaining({ videoId: "yt1" }));
-    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+    expect(screen.queryByTestId("sleep-screen")).toBeNull();
   });
 
-  it("o acesso oculto continua disponível na Tela de Dormir", async () => {
+  it("relógio discreto na Tela de Dormir só com showClock", async () => {
     vi.setSystemTime(aligned(22, 0, 150, 0));
-    await mountReady();
-    fireEvent.pointerDown(screen.getByTestId("hidden-parent-hotspot"));
-    await advance(3000);
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
-});
-
-describe("acesso oculto dos pais + PinModal", () => {
-  const hold = async () => {
-    fireEvent.pointerDown(screen.getByTestId("hidden-parent-hotspot"));
-    await advance(3000);
-  };
-  const typePin = async (pin: string) => {
-    for (const d of pin) fireEvent.click(screen.getByRole("button", { name: d }));
-    await advance(0);
-  };
-
-  it("segurar 3 s abre o modal sem dica de PIN; menos que isso não abre", async () => {
-    await mountReady();
-    fireEvent.pointerDown(screen.getByTestId("hidden-parent-hotspot"));
-    await advance(1400);
-    expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
-    await advance(200);
-    expect(screen.getByTestId("hidden-parent-ring")).toBeInTheDocument();
-    fireEvent.pointerUp(screen.getByTestId("hidden-parent-hotspot"));
-    await advance(5000);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await hold();
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Digite o PIN" })).toBeInTheDocument();
-    expect(dialog.textContent).not.toMatch(/padrão|padrao|dica|default/i);
+    await mountReady([A, B], mkState({ showClock: true }));
+    expect(screen.getByTestId("sleep-screen")).toContainElement(screen.getByTestId("video-clock"));
   });
 
-  it("PIN errado mostra erro e mantém o modal; PIN certo guarda o token, sai do fullscreen e abre /admin", async () => {
-    const posts: string[] = [];
-    api([A, B], mkState(), (req) => {
-      if (req.method === "POST" && req.path === "/api/auth") {
-        posts.push(req.body.pin);
-        return req.body.pin === "4321" ? { json: { token: "tok-123" } } : { status: 401, json: { error: "PIN inválido." } };
-      }
-    });
-    const onOpenAdmin = vi.fn();
-    render(<PlayerPage onOpenAdmin={onOpenAdmin} />);
-    await advance(0);
-    await hold();
-    await typePin("1111");
-    expect(screen.getByRole("alert")).toHaveTextContent("PIN incorreto");
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(onOpenAdmin).not.toHaveBeenCalled();
-    expect(localStorage.getItem("tutotv:token")).toBeNull();
-    await typePin("4321");
-    expect(posts).toEqual(["1111", "4321"]);
-    expect(localStorage.getItem("tutotv:token")).toBe("tok-123");
+  it("o botão redondo de 3 s funciona na Tela de Dormir: sai do fullscreen e vai direto ao /admin", async () => {
+    vi.setSystemTime(aligned(22, 0, 150, 0));
+    const { onOpenAdmin } = await mountReady();
+    fireEvent.pointerDown(screen.getByTestId("hidden-parent-hotspot"));
+    await advance(3000);
     expect(fullscreenExit).toHaveBeenCalled();
     expect(onOpenAdmin).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+});
 
-  it("Cancelar fecha o modal", async () => {
-    await mountReady();
-    await hold();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+describe("acesso dos pais pelo botão redondo (sem PIN na TV)", () => {
+  const spot = () => screen.getByTestId("hidden-parent-hotspot");
+
+  it("soltar antes de 3 s cancela o progresso sem navegar nem tocar no vídeo", async () => {
+    const { player, onOpenAdmin } = await mountReady();
+    powerOn();
+    const loads = player.loadVideoById.mock.calls.length;
+    fireEvent.pointerDown(spot());
+    await advance(100);
+    expect(screen.getByTestId("hidden-parent-ring")).toBeInTheDocument();
+    await advance(2000);
+    fireEvent.pointerUp(spot());
+    expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
+    await advance(5000);
+    expect(onOpenAdmin).not.toHaveBeenCalled();
+    expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
+    expect(player.pauseVideo).not.toHaveBeenCalled();
+  });
+
+  it("completar 3 s sai do fullscreen e abre /admin direto, sem modal de PIN", async () => {
+    const { onOpenAdmin } = await mountReady();
+    powerOn();
+    fireEvent.pointerDown(spot());
+    await advance(3000);
+    expect(fullscreenExit).toHaveBeenCalled();
+    expect(onOpenAdmin).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Digite o PIN")).toBeNull();
   });
 });
 
@@ -408,25 +399,26 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
   const screenEl = () => screen.getByTestId("tv-screen");
   const roomSrc = () => screen.getByTestId("room-bg").getAttribute("src");
 
-  it("abre por padrão no Modo Quarto usando TV_SCREEN_BOUNDS e bg-room-day.gif de dia", async () => {
+  it("abre por padrão no Modo Quarto usando TV_SCREEN_BOUNDS e bg-room-day.png de dia", async () => {
     await mountReady();
     powerOn();
     expect(screenEl()).toHaveStyle({ top: TV_SCREEN_BOUNDS.top, left: TV_SCREEN_BOUNDS.left, width: TV_SCREEN_BOUNDS.width, height: TV_SCREEN_BOUNDS.height });
     expect(screenEl()).toHaveClass("absolute", "overflow-hidden", "rounded-[2.5%]");
     expect(screenEl()).not.toHaveClass("fixed");
     expect(screen.getByTestId("room")).toHaveClass("aspect-video");
-    expect(roomSrc()).toMatch(/bg-room-day\.gif$/);
+    expect(TV_SCREEN_BOUNDS).toEqual({ top: "28.6%", left: "38.9%", width: "22.2%", height: "29.7%" });
+    expect(roomSrc()).toMatch(/bg-room-day\.png$/);
     expect(screen.getByTestId("crt-overlay")).toHaveClass("pointer-events-none");
   });
 
-  it("usa bg-room-night.gif à noite", async () => {
+  it("usa bg-room-night.png à noite", async () => {
     vi.setSystemTime(aligned(19, 0, 60, 10));
     await mountReady([A, N]);
     powerOn();
-    expect(roomSrc()).toMatch(/bg-room-night\.gif$/);
+    expect(roomSrc()).toMatch(/bg-room-night\.png$/);
   });
 
-  it("se o .gif falhar, remove a imagem e mantém o cenário CSS", async () => {
+  it("se a imagem falhar, remove a imagem e mantém o cenário CSS", async () => {
     await mountReady();
     powerOn();
     fireEvent.error(screen.getByTestId("room-bg"));
@@ -452,15 +444,85 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
   });
 
-  it("seletor de canal: no Standby e no Quarto sim; em Tela Cheia não", async () => {
-    const { ws } = await mountReady();
-    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+  it("cenário e tv-screen compartilham a câmera: zoom contínuo ao ligar, parado na moldura da TV", async () => {
+    await mountReady();
+    const cam = () => screen.getByTestId("room-camera");
+    expect(cam()).toHaveAttribute("data-zoomed", "false");
+    expect(cam().style.transform).toBe("none");
+    expect(cam()).toContainElement(screen.getByTestId("room-bg"));
+    expect(cam()).toContainElement(screenEl());
+    expect(cam().style.transformOrigin).toBe("50% 43.45%");
     powerOn();
-    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+    expect(cam()).toHaveAttribute("data-zoomed", "true");
+    expect(cam().style.transform).toMatch(/^scale\(/);
+    expect(cam()).toHaveClass("room-camera");
+    expect(screenEl()).not.toHaveClass("fixed");
+  });
+
+  it("Tela Cheia mantém o mesmo tv-screen fixo (sem transform no ancestral) e voltar reaproxima a câmera", async () => {
+    const { ws } = await mountReady();
+    powerOn();
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
+    expect(screen.getByTestId("room-camera").style.transform).toBe("none");
+    expect(screenEl()).toHaveClass("fixed", "inset-0");
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
+    expect(screen.getByTestId("room-camera").style.transform).toMatch(/^scale\(/);
+  });
+
+  it("sem seletor de canal em nenhum modo (Standby, Quarto, Tela Cheia, Sem programação)", async () => {
+    const { ws } = await mountReady();
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    powerOn();
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
     expect(screen.queryByTestId("channel-picker")).toBeNull();
-    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
-    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+  });
+
+  it("iframe lógico 1920x1080 reduzido por scale dentro do tv-screen, sem encolher width/height", async () => {
+    const { player } = await mountReady();
+    expect(player.opts.width).toBe("1920");
+    expect(player.opts.height).toBe("1080");
+    const host = screen.getByTestId("tv-player");
+    expect(screenEl()).toContainElement(host);
+    expect(host.style.width).toBe("1920px");
+    expect(host.style.height).toBe("1080px");
+    expect(host.style.transform).toMatch(/translate\(-50%, -50%\) scale\(0\.\d+\)/);
+    expect(player.opts.playerVars.cc_load_policy).toBe(0);
+  });
+
+  it("pede qualidade alta (highres/hd1080) em onReady e BUFFERING/PLAYING, e descarrega legendas em onReady/onApiChange", async () => {
+    const { player } = await mountReady();
+    expect(player.setPlaybackQualityRange).toHaveBeenCalledWith("hd1080", "highres");
+    expect(player.setPlaybackQuality).toHaveBeenCalledWith("highres");
+    expect(player.unloadModule).toHaveBeenCalledWith("captions");
+    player.setPlaybackQualityRange.mockClear();
+    player.setPlaybackQuality.mockClear();
+    player.unloadModule.mockClear();
+    powerOn();
+    player.emitState(3);
+    expect(player.setPlaybackQualityRange).toHaveBeenCalledTimes(1);
+    player.emitState(1);
+    expect(player.setPlaybackQualityRange).toHaveBeenCalledTimes(2);
+    expect(player.setPlaybackQuality).toHaveBeenCalledTimes(2);
+    player.emitState(2);
+    expect(player.setPlaybackQualityRange).toHaveBeenCalledTimes(2);
+    player.apiChange();
+    expect(player.unloadModule).toHaveBeenCalledWith("captions");
+  });
+
+  it("falhas nas chamadas de qualidade/legendas são ignoradas silenciosamente", async () => {
+    api([A, B]);
+    render(<PlayerPage onOpenAdmin={() => {}} />);
+    await advance(0);
+    FakeWebSocket.last.open();
+    const player = FakePlayer.instances[0];
+    const boom = () => { throw new Error("indisponível"); };
+    player.setPlaybackQualityRange.mockImplementation(boom);
+    player.setPlaybackQuality.mockImplementation(boom);
+    player.unloadModule.mockImplementation(boom);
+    expect(() => { player.ready(); player.emitState(3); player.apiChange(); }).not.toThrow();
+    powerOn();
+    expect(player.loadVideoById).toHaveBeenCalled();
   });
 
   it("allowTouchExpand=false: sem botão discreto e o toque não expande", async () => {
@@ -500,13 +562,13 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
     expect(screen.getByTestId("hidden-parent-hotspot")).toHaveClass("z-50");
   });
 
-  it("Dormir: SleepScreen dentro da tela da TV, quarto noturno, sem Tela Cheia nem seletor", async () => {
+  it("Dormir: SleepScreen cobre a tela inteira, sem Tela Cheia da TV nem seletor", async () => {
     vi.setSystemTime(aligned(22, 0, 150, 0));
     await mountReady([A, B], mkState({ videoExpanded: true }));
-    expect(screenEl()).toContainElement(screen.getByTestId("sleep-screen"));
+    expect(screen.getByTestId("sleep-screen")).toHaveClass("fixed", "inset-0");
     expect(screenEl()).not.toHaveClass("fixed");
     expect(screen.getByTestId("room")).toHaveAttribute("data-theme", "night");
-    expect(roomSrc()).toMatch(/bg-room-night\.gif$/);
+    expect(roomSrc()).toMatch(/bg-room-night\.png$/);
     expect(screen.queryByTestId("channel-picker")).toBeNull();
   });
 });
@@ -527,6 +589,12 @@ describe("Relógio HH:MM", () => {
     await mountReady([A, B], mkState({ simulatedOffsetMs: 3.5 * 3_600_000 }));
     powerOn();
     expect(screen.getByTestId("video-clock")).toHaveTextContent("15:30");
+  });
+
+  it("tema Dia usa Gruvbox Light", async () => {
+    await mountReady();
+    powerOn();
+    expect(screen.getByTestId("video-clock")).toHaveClass("bg-[#fbf1c7]/85", "text-[#504945]");
   });
 
   it("no sleep fica visível com opacity-45", async () => {

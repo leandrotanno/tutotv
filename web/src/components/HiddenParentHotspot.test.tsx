@@ -11,39 +11,32 @@ afterEach(() => {
 });
 
 describe("HiddenParentHotspot", () => {
-  it("é invisível, fixo no canto superior esquerdo e sem anel inicial", () => {
+  it("é um botão redondo visível no canto inferior esquerdo, sem anel inicial", () => {
     render(<HiddenParentHotspot onUnlock={() => {}} />);
-    expect(spot()).toHaveClass("fixed", "left-0", "top-0", "z-50", "h-16", "w-16");
+    expect(spot().tagName).toBe("BUTTON");
+    expect(spot()).toHaveClass("fixed", "bottom-3", "left-3", "z-50", "rounded-full");
+    expect(screen.getByRole("button", { name: /segure por 3 segundos/i })).toBe(spot());
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
   });
 
-  it("soltar antes de 1,5s não mostra anel nem desbloqueia", () => {
+  it("mostra o anel SVG de progresso enquanto pressiona e some ao soltar sem desbloquear", () => {
     const onUnlock = vi.fn();
     render(<HiddenParentHotspot onUnlock={onUnlock} />);
     fireEvent.pointerDown(spot());
-    advance(1400);
-    expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
-    fireEvent.pointerUp(spot());
-    advance(5000);
-    expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
-    expect(onUnlock).not.toHaveBeenCalled();
-  });
-
-  it("segurar 2s mostra o anel sem desbloquear; soltar cancela e esconde", () => {
-    const onUnlock = vi.fn();
-    render(<HiddenParentHotspot onUnlock={onUnlock} />);
-    fireEvent.pointerDown(spot());
-    advance(2000);
-    expect(screen.getByTestId("hidden-parent-ring")).toBeInTheDocument();
-    expect(onUnlock).not.toHaveBeenCalled();
+    advance(100);
+    expect(screen.getByTestId("hidden-parent-ring").tagName.toLowerCase()).toBe("svg");
+    expect(screen.getByTestId("hidden-parent-progress")).toHaveClass("hp-ring-progress");
+    advance(2800);
     fireEvent.pointerUp(spot());
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
     advance(5000);
     expect(onUnlock).not.toHaveBeenCalled();
   });
 
-  it.each(["pointerCancel", "pointerLeave"] as const)("%s cancela", (ev) => {
+  it.each(["pointerCancel", "pointerLeave"] as const)("%s cancela e reseta sem navegar", (ev) => {
     const onUnlock = vi.fn();
+    const exit = vi.fn().mockResolvedValue(undefined);
+    (document as { exitFullscreen?: unknown }).exitFullscreen = exit;
     render(<HiddenParentHotspot onUnlock={onUnlock} />);
     fireEvent.pointerDown(spot());
     advance(2000);
@@ -51,29 +44,46 @@ describe("HiddenParentHotspot", () => {
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
     advance(5000);
     expect(onUnlock).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
   });
 
-  it("segurar 3s chama onUnlock uma vez (sem sair do fullscreen)", () => {
+  it("segurar 3s sai do fullscreen e chama onUnlock uma vez", () => {
     const onUnlock = vi.fn();
-    const exit = vi.fn().mockRejectedValue(new Error("não está em fullscreen"));
+    const exit = vi.fn().mockResolvedValue(undefined);
     (document as { exitFullscreen?: unknown }).exitFullscreen = exit;
     render(<HiddenParentHotspot onUnlock={onUnlock} />);
     fireEvent.pointerDown(spot());
     advance(2999);
     expect(onUnlock).not.toHaveBeenCalled();
     advance(1);
-    expect(exit).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledTimes(1);
     expect(onUnlock).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
     advance(5000);
     expect(onUnlock).toHaveBeenCalledTimes(1);
   });
 
-  it("desbloqueia sem depender de fullscreen", () => {
+  it("desbloqueia mesmo sem exitFullscreen ou se ele rejeitar", () => {
     const onUnlock = vi.fn();
     render(<HiddenParentHotspot onUnlock={onUnlock} />);
     fireEvent.pointerDown(spot());
     advance(3000);
     expect(onUnlock).toHaveBeenCalledTimes(1);
+    (document as { exitFullscreen?: unknown }).exitFullscreen = vi.fn().mockRejectedValue(new Error("não está em fullscreen"));
+    fireEvent.pointerDown(spot());
+    advance(3000);
+    expect(onUnlock).toHaveBeenCalledTimes(2);
+  });
+
+  it("paleta: Gruvbox Light no Dia e escura na Noite, também no anel", () => {
+    const { rerender } = render(<HiddenParentHotspot theme="day" onUnlock={() => {}} />);
+    expect(spot()).toHaveClass("bg-[#ebdbb2]/90", "border-[#d5c4a1]");
+    fireEvent.pointerDown(spot());
+    expect(screen.getByTestId("hidden-parent-progress")).toHaveAttribute("stroke", "#b57614");
+    fireEvent.pointerUp(spot());
+    rerender(<HiddenParentHotspot theme="night" onUnlock={() => {}} />);
+    expect(spot()).toHaveClass("bg-black/40");
+    fireEvent.pointerDown(spot());
+    expect(screen.getByTestId("hidden-parent-progress")).toHaveAttribute("stroke", "#ffd23f");
   });
 });

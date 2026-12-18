@@ -13,6 +13,8 @@ export interface Video {
   isLive: boolean;
   embeddable: boolean;
   enabled: boolean;
+  playlistId: string | null;
+  playlistTitle: string | null;
   position: number;
   createdAt: string;
   updatedAt: string;
