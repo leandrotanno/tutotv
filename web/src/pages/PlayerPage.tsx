@@ -510,7 +510,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
       <>
         {showStage && (
           <div data-testid="room-stage" className="fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#11111b]">
-            <div data-testid="room" data-theme={roomNight ? "night" : "day"} className="relative aspect-video max-h-full max-w-full overflow-hidden">
+            <div data-testid="room" data-theme={roomNight ? "night" : "day"} className="relative aspect-video w-[min(100vw,calc(100dvh*16/9))] max-h-full max-w-full shrink-0 overflow-hidden">
               <RoomFallback night={roomNight} />
               {!roomImgFailed[roomImg] && (
                 <img
