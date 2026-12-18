@@ -106,10 +106,16 @@ export function PlayerPage({ onOpenGrade }: Props) {
         showOsd(t.item.title);
         return;
       }
-      if (!endedRef.current && Math.abs(player.getCurrentTime() - t.offsetSeconds) > DRIFT_SECONDS) {
+      const playerState = player.getPlayerState();
+      // Só corrige drift com o vídeo tocando: em UNSTARTED/BUFFERING getCurrentTime() retorna 0.
+      if (
+        !endedRef.current &&
+        playerState === YT_STATE.PLAYING &&
+        Math.abs(player.getCurrentTime() - t.offsetSeconds) > DRIFT_SECONDS
+      ) {
         player.seekTo(t.offsetSeconds, true);
       }
-      if (player.getPlayerState() === YT_STATE.PAUSED) player.playVideo();
+      if (playerState === YT_STATE.PAUSED) player.playVideo();
     } catch {
       /* player ainda não pronto: tenta no próximo ciclo */
     }

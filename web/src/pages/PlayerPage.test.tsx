@@ -252,12 +252,22 @@ describe("player", () => {
   it("drift > 5s no ciclo de 1s chama seekTo; até 5s não", async () => {
     const { player } = await mountReady();
     powerOn();
+    player.state = 1;
     player.time = 45; // offset 40
     await advance(1000); // offset agora 41 -> diff 4
     expect(player.seekTo).not.toHaveBeenCalled();
     player.time = 60;
     await advance(1000); // offset 42 -> diff 18
     expect(player.seekTo).toHaveBeenCalledWith(42, true);
+  });
+
+  it.each([-1, 3])("drift com player em estado %i (unstarted/buffering) não dispara seekTo", async (state) => {
+    const { player } = await mountReady();
+    powerOn();
+    player.state = state;
+    player.time = 0; // getCurrentTime() retorna 0 enquanto carrega
+    await advance(3000);
+    expect(player.seekTo).not.toHaveBeenCalled();
   });
 
   it("player pausado é retomado no ciclo de 1s", async () => {
@@ -279,6 +289,7 @@ describe("player", () => {
     await advance(0);
     expect(wakeRequest).toHaveBeenCalledTimes(1);
     const calls = fn.mock.calls.length;
+    player.state = 1;
     player.time = 0; // dessincronizado enquanto a aba estava oculta
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));

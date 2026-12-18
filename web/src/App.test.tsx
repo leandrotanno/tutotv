@@ -3,7 +3,7 @@ import App from "./App";
 import { setYouTubeApiLoader } from "./lib/youtubePlayer";
 
 const item = {
-  id: 1, youtubeId: "yt1", title: "Desenho 1", durationSeconds: 100, thumbnailUrl: "", position: 0,
+  id: 1, youtubeId: "yt1", title: "Desenho 1", durationSeconds: 100, thumbnailUrl: "https://i.ytimg.com/vi/yt1/hqdefault.jpg", position: 0,
   createdAt: "", updatedAt: "",
 };
 const nowPlaying = (items: unknown[]) =>
