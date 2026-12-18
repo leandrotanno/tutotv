@@ -3,6 +3,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { buildApp } from "./app.js";
+import { loadEnv } from "./env.js";
+
+loadEnv();
 
 const here = dirname(fileURLToPath(import.meta.url));
 // src/ ou dist/ -> server/ -> ../web/dist

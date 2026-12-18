@@ -25,6 +25,7 @@ ENV NODE_ENV=production \
 COPY server/package.json ./server/package.json
 COPY --from=server-builder /app/server/node_modules ./server/node_modules
 COPY --from=server-builder /app/server/dist ./server/dist
+COPY --from=server-builder /app/server/migrations ./server/migrations
 COPY --from=web-builder /app/web/dist ./web/dist
 RUN mkdir -p /app/data
 EXPOSE 3000
