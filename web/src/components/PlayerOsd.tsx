@@ -1,16 +1,23 @@
+import { CHANNEL_COLOR } from "./ChannelPicker";
+
 interface Props {
   title: string;
+  channel: "day" | "night" | "live";
 }
 
-/** OSD translúcido no canto superior esquerdo; o pai controla quando aparece. */
-export function PlayerOsd({ title }: Props) {
+const LABEL = { day: "Dia", night: "Noite", live: "Ao vivo" } as const;
+
+/** OSD translúcido no canto superior esquerdo; bolinha colorida por canal. */
+export function PlayerOsd({ title, channel }: Props) {
+  const color = CHANNEL_COLOR[channel];
   return (
     <div
       data-testid="player-osd"
+      data-channel={channel}
       className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[80vw] items-center gap-2 rounded-lg bg-black/55 px-3 py-2 text-sm font-bold text-[var(--color-tv-cream)] sm:text-base"
     >
-      <span aria-hidden="true" className="tv-dot shrink-0" />
-      <span className="uppercase tracking-wider text-[var(--color-tv-yellow)]">Ao vivo</span>
+      <span data-testid="osd-dot" aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 10px ${color}` }} />
+      <span className="uppercase tracking-wider" style={{ color }}>{LABEL[channel]}</span>
       <span className="truncate">{title}</span>
     </div>
   );

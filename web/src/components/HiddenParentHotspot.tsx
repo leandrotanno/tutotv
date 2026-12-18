@@ -7,7 +7,7 @@ interface Props {
   onUnlock: () => void;
 }
 
-/** Área invisível (canto superior esquerdo): segurar 3 s abre a área dos pais. */
+/** Área invisível (canto superior esquerdo): segurar 3 s abre o modal de PIN. */
 export function HiddenParentHotspot({ onUnlock }: Props) {
   const [ring, setRing] = useState(false);
   const ringTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -30,11 +30,6 @@ export function HiddenParentHotspot({ onUnlock }: Props) {
     ringTimer.current = setTimeout(() => setRing(true), RING_DELAY_MS);
     unlockTimer.current = setTimeout(() => {
       cancel();
-      try {
-        void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
-      } catch {
-        /* sem fullscreen */
-      }
       onUnlockRef.current();
     }, UNLOCK_MS);
   };

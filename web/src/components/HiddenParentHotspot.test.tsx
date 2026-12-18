@@ -53,7 +53,7 @@ describe("HiddenParentHotspot", () => {
     expect(onUnlock).not.toHaveBeenCalled();
   });
 
-  it("segurar 3s sai do fullscreen e chama onUnlock uma vez", () => {
+  it("segurar 3s chama onUnlock uma vez (sem sair do fullscreen)", () => {
     const onUnlock = vi.fn();
     const exit = vi.fn().mockRejectedValue(new Error("não está em fullscreen"));
     (document as { exitFullscreen?: unknown }).exitFullscreen = exit;
@@ -62,14 +62,14 @@ describe("HiddenParentHotspot", () => {
     advance(2999);
     expect(onUnlock).not.toHaveBeenCalled();
     advance(1);
-    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).not.toHaveBeenCalled();
     expect(onUnlock).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
     advance(5000);
     expect(onUnlock).toHaveBeenCalledTimes(1);
   });
 
-  it("desbloqueia mesmo sem exitFullscreen disponível", () => {
+  it("desbloqueia sem depender de fullscreen", () => {
     const onUnlock = vi.fn();
     render(<HiddenParentHotspot onUnlock={onUnlock} />);
     fireEvent.pointerDown(spot());
