@@ -13,6 +13,7 @@ import {
 
 const OSD_MS = 3500;
 const DRIFT_SECONDS = 5;
+const CURTAIN_AFTER_PLAYING_MS = 1000;
 
 interface Props {
   onOpenGrade: () => void;
@@ -36,6 +37,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
   const [on, setOn] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [osdTitle, setOsdTitle] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
@@ -53,6 +55,8 @@ export function PlayerPage({ onOpenGrade }: Props) {
   const onRef = useRef(false);
   const endedRef = useRef(false);
   const osdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const curtainTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadingRef = useRef(false);
   const wakeLockRef = useRef<WakeLockLike | null>(null);
   const itemsRef = useRef(items);
   const offsetRef = useRef(clockOffsetMs);
@@ -65,6 +69,11 @@ export function PlayerPage({ onOpenGrade }: Props) {
     setOsdTitle(title);
     if (osdTimer.current) clearTimeout(osdTimer.current);
     osdTimer.current = setTimeout(() => setOsdTitle(null), OSD_MS);
+  }, []);
+
+  const clearCurtainTimer = useCallback(() => {
+    if (curtainTimer.current) clearTimeout(curtainTimer.current);
+    curtainTimer.current = null;
   }, []);
 
   const releaseWakeLock = useCallback(() => {
@@ -101,6 +110,9 @@ export function PlayerPage({ onOpenGrade }: Props) {
         slotRef.current = slot;
         currentIdRef.current = t.item.youtubeId;
         player.loadVideoById({ videoId: t.item.youtubeId, startSeconds: t.offsetSeconds });
+        clearCurtainTimer();
+        loadingRef.current = true;
+        setLoading(true);
         endedRef.current = false;
         setEnded(false);
         showOsd(t.item.title);
@@ -119,7 +131,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
     } catch {
       /* player ainda não pronto: tenta no próximo ciclo */
     }
-  }, [showOsd]);
+  }, [showOsd, clearCurtainTimer]);
 
   // Pré-monta o YT.Player (sem vídeo) assim que há o que tocar.
   useEffect(() => {
@@ -147,6 +159,15 @@ export function PlayerPage({ onOpenGrade }: Props) {
               if (e.data === YT_STATE.ENDED && onRef.current) {
                 endedRef.current = true;
                 setEnded(true);
+                clearCurtainTimer();
+                loadingRef.current = false;
+                setLoading(false);
+              } else if (e.data === YT_STATE.PLAYING && loadingRef.current && !curtainTimer.current) {
+                curtainTimer.current = setTimeout(() => {
+                  curtainTimer.current = null;
+                  loadingRef.current = false;
+                  setLoading(false);
+                }, CURTAIN_AFTER_PLAYING_MS);
               }
             },
             onError: (e) => {
@@ -177,7 +198,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
       }
       mount.remove();
     };
-  }, [playable, sync]);
+  }, [playable, sync, clearCurtainTimer]);
 
   // Ciclo de 1 s: atualiza a pílula e ressincroniza o player.
   useEffect(() => {
@@ -208,9 +229,10 @@ export function PlayerPage({ onOpenGrade }: Props) {
   useEffect(
     () => () => {
       if (osdTimer.current) clearTimeout(osdTimer.current);
+      clearCurtainTimer();
       releaseWakeLock();
     },
-    [releaseWakeLock],
+    [releaseWakeLock, clearCurtainTimer],
   );
 
   const turnOn = () => {
@@ -250,7 +272,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
           <p role="alert" className="text-lg font-bold">
             Sem sinal. {state.message}
           </p>
-          <button type="button" className="tv-button mt-4" onClick={retry}>
+          <button type="button" className="tv-button mt-4 min-h-12" onClick={retry}>
             Tentar novamente
           </button>
         </section>
@@ -269,6 +291,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
       <>
         <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-black">
           <div ref={containerRef} className="tv-player absolute inset-0" />
+          {on && loading && !ended && <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />}
           {on && ended && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
           {on && (
             <div
@@ -286,7 +309,7 @@ export function PlayerPage({ onOpenGrade }: Props) {
           <main className="fixed inset-0 z-20 flex min-h-screen flex-col items-center justify-center gap-6 bg-[var(--color-tv-night)] px-4 py-8 text-center">
             <h1 className="tv-logo">TutoTV</h1>
             <p className="max-w-full rounded-full border-4 border-[var(--color-tv-cyan)] bg-[var(--color-tv-panel)] px-5 py-2 text-lg font-bold">
-              <span className="break-words">Agora: {target.item.title}</span>
+              <span className="line-clamp-2 break-words">Agora: {target.item.title}</span>
             </p>
             <button type="button" className="tv-power" onClick={turnOn}>
               Ligar TV

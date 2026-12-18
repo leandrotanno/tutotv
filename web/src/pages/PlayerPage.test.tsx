@@ -211,6 +211,72 @@ describe("player", () => {
     expect(screen.getByTestId("player-osd")).toHaveTextContent("Vídeo 2");
   });
 
+  it("cortina de carregamento: cobre ao ligar e sai 1000 ms após PLAYING", async () => {
+    const { player } = await mountReady();
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    powerOn();
+    expect(screen.getByTestId("loading-curtain")).toHaveClass("absolute", "inset-0", "z-[5]", "bg-black");
+    await advance(5000); // sem PLAYING a cortina permanece
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    player.emitState(1);
+    await advance(999);
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    await advance(1);
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    expect(screen.queryByTestId("ended-curtain")).toBeNull();
+  });
+
+  it("cortina de carregamento: OSD fica acima da cortina", async () => {
+    await mountReady();
+    powerOn();
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    expect(screen.getByTestId("player-osd")).toHaveClass("z-20");
+  });
+
+  it("cortina de carregamento: reaparece na troca de vídeo até PLAYING + 1000 ms", async () => {
+    const { player } = await mountReady();
+    powerOn();
+    player.emitState(1);
+    await advance(1000);
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    await advance(59_000); // virada para o vídeo 2
+    expect(player.loadVideoById).toHaveBeenLastCalledWith({ videoId: "yt2", startSeconds: 0 });
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    player.emitState(1);
+    await advance(999);
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    await advance(1);
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+  });
+
+  it("cortina de carregamento: troca de vídeo antes dos 1000 ms cancela o timer anterior", async () => {
+    const { player } = await mountReady();
+    powerOn();
+    await advance(59_500);
+    player.emitState(1); // timer de 1000 ms começa em 59,5 s
+    await advance(500); // virada em 60 s: novo loadVideoById antes de o timer disparar
+    expect(player.loadVideoById).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    await advance(600); // passou de 60,5 s: o timer antigo teria derrubado a cortina
+    expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    player.emitState(1);
+    await advance(1000);
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+  });
+
+  it("cortina de carregamento: ENDED antes dos 1000 ms cancela o timer e troca para ended-curtain", async () => {
+    const { player } = await mountReady();
+    powerOn();
+    player.emitState(1);
+    await advance(500);
+    player.emitState(0);
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    expect(screen.getByTestId("ended-curtain")).toBeInTheDocument();
+    await advance(1000);
+    expect(screen.getByTestId("ended-curtain")).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-curtain")).toBeNull();
+  });
+
   it("grade de um só vídeo: recarrega na virada do ciclo mesmo com o mesmo youtubeId", async () => {
     const { player } = await mountReady([mk(1, 100)]);
     powerOn(); // ciclo 40
