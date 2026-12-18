@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import type Database from "better-sqlite3";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { Core } from "./core.js";
 import { DEFAULT_TIMEZONE, isValidTimezone } from "./linear.js";
 import { migrateUp } from "./migrations.js";
@@ -26,6 +26,18 @@ export interface AppOptions {
   sessionSecret?: string;
   /** Fuso das viradas (testes). Default: process.env.TZ ou America/Sao_Paulo. */
   timezone?: string;
+  /** Subcaminho das rotas (testes). Default: process.env.BASE_PATH ou "/tutotv". "" ou "/" = raiz. */
+  basePath?: string;
+}
+
+export const DEFAULT_BASE_PATH = "/tutotv";
+
+/** Normaliza para "" (raiz) ou "/segmento" sem barra final. */
+export function normalizeBasePath(raw: string | undefined): string {
+  if (raw === undefined) return DEFAULT_BASE_PATH;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (trimmed === "") return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
 function isDirectory(path: string | undefined): path is string {
@@ -42,10 +54,12 @@ export function buildApp({
   adminPin,
   sessionSecret,
   timezone,
+  basePath: basePathOption,
 }: AppOptions): FastifyInstance {
   migrateUp(db);
   const app = Fastify({ logger });
   const hasStatic = isDirectory(staticDir);
+  const basePath = normalizeBasePath(basePathOption ?? process.env.BASE_PATH);
 
   const candidate = timezone ?? process.env.TZ;
   const tz = candidate && isValidTimezone(candidate) ? candidate : DEFAULT_TIMEZONE;
@@ -66,45 +80,60 @@ export function buildApp({
     }
   });
 
-  app.get("/health", async (_req, reply) => {
+  const health = async (_req: unknown, reply: FastifyReply) => {
     try {
       db.prepare("SELECT 1").get();
       return { status: "ok", database: "ok" };
     } catch {
       return reply.code(503).send({ status: "error", database: "error" });
     }
-  });
+  };
+  app.get("/health", health);
+  app.get("/healthz", health);
+
+  if (basePath !== "") {
+    const toBase = (_req: unknown, reply: FastifyReply) => reply.redirect(`${basePath}/`, 302);
+    app.get("/", toBase);
+    app.get(basePath, toBase);
+  }
 
   app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
-  app.register(async (instance) => {
-    registerRealtime(instance, core, { getSessionSecret });
-  });
-
-  registerRoutes(app, {
-    core,
-    getAdminPin,
-    getSessionSecret,
-    getClient: () => {
-      if (youtube) return youtube;
-      const key = process.env.YOUTUBE_API_KEY;
-      return key ? createYoutubeClient(key, youtubeFetch) : null;
+  app.register(
+    async (scope) => {
+      scope.register(async (instance) => {
+        registerRealtime(instance, core, { getSessionSecret });
+      });
+      registerRoutes(scope, {
+        core,
+        getAdminPin,
+        getSessionSecret,
+        getClient: () => {
+          if (youtube) return youtube;
+          const key = process.env.YOUTUBE_API_KEY;
+          return key ? createYoutubeClient(key, youtubeFetch) : null;
+        },
+      });
     },
-  });
+    { prefix: basePath },
+  );
 
   if (hasStatic) {
-    app.register(fastifyStatic, { root: staticDir });
+    app.register(fastifyStatic, { root: staticDir, prefix: `${basePath}/` });
   }
 
   app.setNotFoundHandler((req, reply) => {
     const path = req.url.split("?")[0];
     const lastSegment = path.split("/").pop() ?? "";
+    const isApiOrWs = [basePath, ""].some((b) =>
+      [`${b}/api`, `${b}/ws`].some((p) => path === p || path.startsWith(`${p}/`)),
+    );
     const isSpaRoute =
       hasStatic &&
       req.method === "GET" &&
+      path.startsWith(`${basePath}/`) &&
+      !isApiOrWs &&
       path !== "/health" &&
-      path !== "/ws" &&
-      !path.startsWith("/api/") &&
-      path !== "/api" &&
+      path !== "/healthz" &&
       !lastSegment.includes(".");
     if (isSpaRoute) {
       return reply.sendFile("index.html");

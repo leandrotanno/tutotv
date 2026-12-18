@@ -42,6 +42,9 @@ export interface SettingsRow {
   sleep_after_current: number;
   simulated_offset_ms: number | null;
   version: number;
+  show_clock: number;
+  allow_touch_expand: number;
+  video_expanded: number;
 }
 
 export interface PublicState {
@@ -61,6 +64,9 @@ export interface PublicState {
   liveQuarantineUntil: Record<string, number>;
   version: number;
   timezone: string;
+  showClock: boolean;
+  allowTouchExpand: boolean;
+  videoExpanded: boolean;
 }
 
 interface VideoRow {
@@ -107,6 +113,9 @@ const SETTING_COLUMNS = new Set([
   "muted",
   "sleep_after_current",
   "simulated_offset_ms",
+  "show_clock",
+  "allow_touch_expand",
+  "video_expanded",
 ]);
 
 export class ConflictError extends Error {}
@@ -202,6 +211,9 @@ export class Core {
       liveQuarantineUntil: this.liveQuarantine(effNow),
       version: s.version,
       timezone: this.timezone,
+      showClock: s.show_clock === 1,
+      allowTouchExpand: s.allow_touch_expand === 1,
+      videoExpanded: s.video_expanded === 1,
     };
     return { serverTimeMs: this.now(), state, videos, playback: pb };
   }
@@ -229,7 +241,7 @@ export class Core {
       .run(...keys.map((k) => patch[k] ?? null));
   }
 
-  setControl(input: { mode?: Mode; muted?: boolean; sleepAfterCurrent?: boolean }): void {
+  setControl(input: { mode?: Mode; muted?: boolean; sleepAfterCurrent?: boolean; videoExpanded?: boolean }): void {
     this.mutate(() => {
       const s = this.settings();
       const patch: Record<string, string | number | null> = {};
@@ -244,6 +256,7 @@ export class Core {
       }
       if (input.muted !== undefined) patch.muted = input.muted ? 1 : 0;
       if (input.sleepAfterCurrent !== undefined) patch.sleep_after_current = input.sleepAfterCurrent ? 1 : 0;
+      if (input.videoExpanded !== undefined) patch.video_expanded = input.videoExpanded ? 1 : 0;
       this.updateSettings(patch);
     });
   }

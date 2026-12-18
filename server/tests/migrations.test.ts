@@ -31,7 +31,7 @@ const ins002 = (db: Database.Database, grid: string, yid: string, d: number, isL
     )
     .run(yid, grid, d, isLive);
 
-describe("migrations 001 + 002", () => {
+describe("migrations 001 + 002 + 003", () => {
   it("up aplica as duas, é idempotente e down reverte tudo", () => {
     const db = new Database(":memory:");
     migrateUp(db);
@@ -40,6 +40,7 @@ describe("migrations 001 + 002", () => {
     expect(db.prepare("SELECT id FROM schema_migrations ORDER BY id").all()).toEqual([
       { id: "001_create_schedule_items" },
       { id: "002_grids_and_settings" },
+      { id: "003_room_and_clock_settings" },
     ]);
     expect(names(db, "index")).toContain("idx_schedule_items_grid_position");
 
@@ -70,6 +71,9 @@ describe("migrations 001 + 002", () => {
         sleep_after_current: 0,
         simulated_offset_ms: null,
         version: 1,
+        show_clock: 1,
+        allow_touch_expand: 0,
+        video_expanded: 0,
       },
     ]);
     expect(() => db.prepare("INSERT INTO settings (id) VALUES (2)").run()).toThrow();
@@ -121,9 +125,35 @@ describe("migrations 001 + 002", () => {
     expect(db.prepare("PRAGMA table_info(schedule_items)").all().map((c: any) => c.name)).not.toContain("grid");
   });
 
+  it("003: up adiciona as 3 colunas com defaults e down as remove preservando settings", () => {
+    const db = new Database(":memory:");
+    migrateUp(db);
+    db.prepare("UPDATE settings SET child_name = 'Bia', version = 7, muted = 1 WHERE id = 1").run();
+    const cols = () => (db.prepare("PRAGMA table_info(settings)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols()).toEqual(expect.arrayContaining(["show_clock", "allow_touch_expand", "video_expanded"]));
+    db.prepare("UPDATE settings SET show_clock = 0, allow_touch_expand = 1, video_expanded = 1").run();
+
+    db.exec(readFileSync(join(defaultMigrationsDir, "003_room_and_clock_settings.down.sql"), "utf8"));
+    expect(cols()).not.toContain("show_clock");
+    expect(cols()).not.toContain("allow_touch_expand");
+    expect(cols()).not.toContain("video_expanded");
+    expect(db.prepare("SELECT child_name, version, muted, day_start FROM settings").get()).toEqual({
+      child_name: "Bia",
+      version: 7,
+      muted: 1,
+      day_start: "07:00",
+    });
+    db.exec(readFileSync(join(defaultMigrationsDir, "003_room_and_clock_settings.up.sql"), "utf8"));
+    expect(db.prepare("SELECT show_clock, allow_touch_expand, video_expanded FROM settings").get()).toEqual({
+      show_clock: 1,
+      allow_touch_expand: 0,
+      video_expanded: 0,
+    });
+  });
+
   it("buildApp aplica as migrations automaticamente", async () => {
     const db = new Database(":memory:");
-    const app = buildApp({ db });
+    const app = buildApp({ db, basePath: "" });
     const res = await app.inject("/api/state");
     expect(res.statusCode).toBe(200);
     expect(res.json().videos).toEqual([]);

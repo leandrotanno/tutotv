@@ -116,7 +116,7 @@ describe("POST /api/auth", () => {
     await ctx.app.close();
 
     // só PIN, sem SESSION_SECRET
-    const app = buildApp({ db: new Database(":memory:"), adminPin: "1234", sessionSecret: undefined });
+    const app = buildApp({ db: new Database(":memory:"), adminPin: "1234", sessionSecret: undefined, basePath: "" });
     const prev = process.env.SESSION_SECRET;
     delete process.env.SESSION_SECRET;
     const r2 = await app.inject({ method: "POST", url: "/api/auth", payload: { pin: "1234" } });

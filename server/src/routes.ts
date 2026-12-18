@@ -38,9 +38,10 @@ export const ERR = {
   enabledField: "Informe `enabled` como verdadeiro ou falso.",
   enableBlocked: "Vídeo com incorporação bloqueada não pode ser ativado.",
   reorder: "A lista de IDs deve conter todos os vídeos atuais da grade, sem repetições.",
-  control: "Informe mode (auto, day, night, live ou sleep), muted ou sleepAfterCurrent válidos.",
+  control: "Informe mode (auto, day, night, live ou sleep), muted, sleepAfterCurrent ou videoExpanded válidos.",
   skipConflict: "Não é possível pular agora: sem vídeo gravado em reprodução.",
   settings: "Configurações inválidas.",
+  settingsBool: "Informe showClock e allowTouchExpand como verdadeiro ou falso.",
   time: "Horário inválido. Use HH:MM (00:00 a 23:59).",
   childName: "O nome deve ter de 1 a 60 caracteres.",
   simulatedTime: "Data/hora simulada inválida. Use ISO-8601 ou null.",
@@ -131,17 +132,24 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
     admin.post("/api/control", async (req, reply) => {
       const body = asObj(req.body);
       if (!body) return bad(reply, ERR.control);
-      const { mode, muted, sleepAfterCurrent } = body;
+      const { mode, muted, sleepAfterCurrent, videoExpanded } = body;
       if (mode !== undefined && (typeof mode !== "string" || !MODES.has(mode))) return bad(reply, ERR.control);
       if (muted !== undefined && typeof muted !== "boolean") return bad(reply, ERR.control);
       if (sleepAfterCurrent !== undefined && typeof sleepAfterCurrent !== "boolean") return bad(reply, ERR.control);
-      if (mode === undefined && muted === undefined && sleepAfterCurrent === undefined) {
+      if (videoExpanded !== undefined && typeof videoExpanded !== "boolean") return bad(reply, ERR.control);
+      if (
+        mode === undefined &&
+        muted === undefined &&
+        sleepAfterCurrent === undefined &&
+        videoExpanded === undefined
+      ) {
         return bad(reply, ERR.control);
       }
       core.setControl({
         mode: mode as Mode | undefined,
         muted: muted as boolean | undefined,
         sleepAfterCurrent: sleepAfterCurrent as boolean | undefined,
+        videoExpanded: videoExpanded as boolean | undefined,
       });
       return fullState();
     });
@@ -247,6 +255,14 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
           if (at === null) return bad(reply, ERR.simulatedTime);
           patch.simulated_offset_ms = at - core.now();
         }
+      }
+      for (const [field, column] of [
+        ["showClock", "show_clock"],
+        ["allowTouchExpand", "allow_touch_expand"],
+      ] as const) {
+        if (body[field] === undefined) continue;
+        if (typeof body[field] !== "boolean") return bad(reply, ERR.settingsBool);
+        patch[column] = body[field] ? 1 : 0;
       }
       if (Object.keys(patch).length === 0) return bad(reply, ERR.settings);
       core.mutate(() => core.updateSettings(patch));

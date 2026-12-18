@@ -64,7 +64,7 @@ export interface Ctx {
   seed: (grid: "day" | "night" | "live", youtubeId: string, over?: Record<string, unknown>) => number;
 }
 
-export async function makeCtx(opts: { start?: number; adminPin?: string | undefined; sessionSecret?: string | undefined; noAuthConfig?: boolean } = {}): Promise<Ctx> {
+export async function makeCtx(opts: { start?: number; adminPin?: string | undefined; sessionSecret?: string | undefined; noAuthConfig?: boolean; basePath?: string; staticDir?: string } = {}): Promise<Ctx> {
   const db = new Database(":memory:");
   const clock = { now: opts.start ?? at(12) };
   const fake = fakeYoutube();
@@ -73,6 +73,8 @@ export async function makeCtx(opts: { start?: number; adminPin?: string | undefi
     now: () => clock.now,
     youtube: fake.client,
     timezone: "America/Sao_Paulo",
+    basePath: opts.basePath ?? "",
+    staticDir: opts.staticDir,
     adminPin: opts.noAuthConfig ? undefined : (opts.adminPin ?? PIN),
     sessionSecret: opts.noAuthConfig ? undefined : (opts.sessionSecret ?? SECRET),
   });
@@ -88,7 +90,7 @@ export async function makeCtx(opts: { start?: number; adminPin?: string | undefi
   };
   let token = "";
   if (!opts.noAuthConfig) {
-    const login = await json("POST", "/api/auth", { pin: opts.adminPin ?? PIN });
+    const login = await json("POST", `${opts.basePath ?? ""}/api/auth`, { pin: opts.adminPin ?? PIN });
     token = login.body.token;
   }
   const auth = { authorization: `Bearer ${token}` };

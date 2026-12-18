@@ -105,6 +105,9 @@ describe("GET /api/state", () => {
       liveQuarantineUntil: {},
       version: 1,
       timezone: "America/Sao_Paulo",
+      showClock: true,
+      allowTouchExpand: false,
+      videoExpanded: false,
     });
     expect(res.body.videos[0]).toMatchObject({
       youtubeId: "dia00000001",

@@ -190,7 +190,7 @@ describe("POST /api/import", () => {
 
     const prev = process.env.YOUTUBE_API_KEY;
     delete process.env.YOUTUBE_API_KEY;
-    const app = buildApp({ db: new Database(":memory:"), adminPin: "1234", sessionSecret: "s" });
+    const app = buildApp({ db: new Database(":memory:"), adminPin: "1234", sessionSecret: "s", basePath: "" });
     const login = await app.inject({ method: "POST", url: "/api/auth", payload: { pin: "1234" } });
     const r503 = await app.inject({
       method: "POST",

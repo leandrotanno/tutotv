@@ -12,7 +12,7 @@ afterEach(async () => {
 
 function make(opts: { staticDir?: string; db?: Database.Database } = {}) {
   const db = opts.db ?? new Database(":memory:");
-  const app = buildApp({ db, staticDir: opts.staticDir });
+  const app = buildApp({ db, staticDir: opts.staticDir, basePath: "" });
   apps.push(app);
   return { app, db };
 }

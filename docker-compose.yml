@@ -1,0 +1,18 @@
+services:
+  tutotv:
+    build: .
+    image: tutotv:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:?Defina YOUTUBE_API_KEY no .env}
+      ADMIN_PIN: ${ADMIN_PIN:?Defina ADMIN_PIN (4 dígitos) no .env}
+      SESSION_SECRET: ${SESSION_SECRET:?Defina SESSION_SECRET (valor longo e aleatório) no .env}
+      TZ: ${TZ:-America/Sao_Paulo}
+      BASE_PATH: ${BASE_PATH:-/tutotv}
+    volumes:
+      - tutotv-data:/data
+
+volumes:
+  tutotv-data:
