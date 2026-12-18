@@ -126,14 +126,17 @@ body {
 
 /* Player da criança */
 .tv-player iframe { width: 100%; height: 100%; pointer-events: none; border: 0; }
+/* Anel de progresso do botão de 3 s (circunferência de r=16 ≈ 100.53) */
 .hp-ring-progress {
-  stroke: var(--color-tv-yellow);
-  stroke-dasharray: 94.25;
-  stroke-dashoffset: 94.25;
-  animation: hp-ring-fill 1.5s linear forwards;
+  stroke-dasharray: 100.53;
+  stroke-dashoffset: 100.53;
+  animation: hp-ring-fill 3s linear forwards;
 }
 @keyframes hp-ring-fill { to { stroke-dashoffset: 0; } }
-@media (prefers-reduced-motion: reduce) { .hp-ring-progress { animation-duration: 0.01s; } }
+
+/* Câmera do quarto: aproxima de forma contínua até a moldura da TV */
+.room-camera { transition: transform 1600ms cubic-bezier(0.22, 0.61, 0.36, 1); will-change: transform; }
+@media (prefers-reduced-motion: reduce) { .room-camera { transition: none; } }
 
 .tv-power {
   min-height: 5rem;
@@ -153,12 +156,12 @@ body {
 .tv-power:hover { background: #ff6a8e; }
 .tv-power:focus-visible { outline: 4px solid var(--color-tv-cyan); outline-offset: 4px; }
 
-/* Tela de Dormir */
-.sleep-moon { animation: moon-breathe 6s ease-in-out infinite; }
-@keyframes moon-breathe { 0%, 100% { transform: scale(0.94); opacity: 0.85; } 50% { transform: scale(1.06); opacity: 1; } }
-.sleep-star { animation: star-twinkle 3s ease-in-out infinite; }
-@keyframes star-twinkle { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .sleep-moon, .sleep-star { animation: none; } }
+/* Gruvbox Light (modo Dia na TV) */
+[data-theme="day"] > .tv-logo { color: #b57614; text-shadow: 3px 3px 0 #d65d0e, 6px 6px 0 #458588; }
+[data-theme="day"] > .tv-power { border-color: #b57614; background: #d65d0e; color: #fbf1c7; box-shadow: 6px 6px 0 #d79921; }
+[data-theme="day"] > .tv-power:hover { background: #cc241d; }
+[data-theme="day"] > .tv-power:focus-visible { outline-color: #458588; }
+
 
 /* Teclado de PIN */
 .pin-key { border: 0; background: var(--color-ctp-surface0, #313244); color: var(--color-ctp-text, #cdd6f4); cursor: pointer; }

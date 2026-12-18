@@ -1,35 +1,75 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChannelPicker } from "../components/ChannelPicker";
 import { HiddenParentHotspot } from "../components/HiddenParentHotspot";
-import { PinModal } from "../components/PinModal";
 import { PlayerOsd } from "../components/PlayerOsd";
 import { SleepScreen } from "../components/SleepScreen";
 import { VideoClock } from "../components/VideoClock";
-import {
-  availableChannels,
-  resolvePlayback,
-  scheduledModeAt,
-  type ChannelChoice,
-} from "../lib/linear";
+import { resolvePlayback, scheduledModeAt } from "../lib/linear";
 import type { NowPlayingStatus } from "../lib/types";
 import { useRealtime } from "../lib/useRealtime";
 import {
+  applyHighQuality,
   buildPlayerVars,
   loadYouTubeApi,
+  PLAYER_LOGICAL_HEIGHT,
+  PLAYER_LOGICAL_WIDTH,
+  tryUnloadCaptions,
   YT_SKIP_ERRORS,
   YT_STATE,
   type YTPlayerLike,
 } from "../lib/youtubePlayer";
 
 /**
- * Posição e tamanho da tela da TV de tubo dentro do cenário 16:9 (bg-room-day.gif / bg-room-night.gif),
+ * Posição e tamanho da tela da TV de tubo dentro do cenário 16:9 (bg-room-day.png / bg-room-night.png),
  * em porcentagem do cenário. Ajuste estes valores para calibrar o vídeo sobre a TV da imagem.
  */
-export const TV_SCREEN_BOUNDS = { top: "24%", left: "26%", width: "48%", height: "46%" };
+export const TV_SCREEN_BOUNDS = { top: "28.6%", left: "38.9%", width: "22.2%", height: "29.7%" };
+
+/** Zoom máximo da câmera (desktop/paisagem); em telas estreitas o zoom diminui para a TV inteira caber. */
+export const ROOM_ZOOM_MAX = 2.2;
+/** Fração máxima da viewport que a tela da TV ocupa quando enquadrada. */
+const TV_FILL = 0.9;
+const pct = (v: string) => parseFloat(v);
+const TV_CX = pct(TV_SCREEN_BOUNDS.left) + pct(TV_SCREEN_BOUNDS.width) / 2;
+const TV_CY = pct(TV_SCREEN_BOUNDS.top) + pct(TV_SCREEN_BOUNDS.height) / 2;
+const ZOOM_ORIGIN = `${TV_CX}% ${TV_CY}%`;
+
+/**
+ * Câmera responsiva: o quarto cobre a viewport (cover) e a câmera aproxima na TV com um zoom que
+ * mantém a tela da TV inteira visível, centralizando-a na viewport sem deixar faixas vazias nas bordas.
+ */
+export function computeCamera(vw: number, vh: number) {
+  const roomW = Math.max(vw, (vh * 16) / 9);
+  const roomH = (roomW * 9) / 16;
+  const tvW = (roomW * pct(TV_SCREEN_BOUNDS.width)) / 100;
+  const tvH = (roomH * pct(TV_SCREEN_BOUNDS.height)) / 100;
+  const zoom = Math.max(1, Math.min(ROOM_ZOOM_MAX, (vw * TV_FILL) / tvW, (vh * TV_FILL) / tvH));
+  const ox = (roomW * TV_CX) / 100;
+  const oy = (roomH * TV_CY) / 100;
+  // viewport (centrada no quarto) em coordenadas do quarto
+  const vpL = (roomW - vw) / 2;
+  const vpT = (roomH - vh) / 2;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  // translação desejada: centro da TV -> centro da viewport; limitada para o quarto ampliado ainda cobrir a viewport
+  const tx = clamp(roomW / 2 - ox, vpL + vw - ox - zoom * (roomW - ox), vpL - ox + zoom * ox);
+  const ty = clamp(roomH / 2 - oy, vpT + vh - oy - zoom * (roomH - oy), vpT - oy + zoom * oy);
+  return { zoom, tx, ty };
+}
+
+/** Escala do iframe lógico 1920x1080 dentro da tela da TV (fallback sem medição: jsdom/sem ResizeObserver). */
+function estimateFit(expanded: boolean): number {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  if (expanded) return Math.min(vw / PLAYER_LOGICAL_WIDTH, vh / PLAYER_LOGICAL_HEIGHT);
+  const roomW = Math.max(vw, (vh * 16) / 9);
+  const w = (roomW * pct(TV_SCREEN_BOUNDS.width)) / 100;
+  const h = ((roomW * 9) / 16 * pct(TV_SCREEN_BOUNDS.height)) / 100;
+  return Math.min(w / PLAYER_LOGICAL_WIDTH, h / PLAYER_LOGICAL_HEIGHT);
+}
 
 const OSD_MS = 3500;
 const DRIFT_SECONDS = 5;
-const CURTAIN_AFTER_PLAYING_MS = 2500;
+const CURTAIN_AFTER_PLAYING_MS = 700;
+const STANDBY_FADE_MS = 700;
 const STATUS_MS = 5000;
 const LIVE_QUARANTINE_MS = 10 * 60 * 1000;
 const REPORTED_ERRORS = [100, 101, 150];
@@ -53,7 +93,7 @@ function Shell({ children }: { children: ReactNode }) {
 
 const PILL_LABEL = { day: "Dia", night: "Noite", live: "Ao vivo" } as const;
 
-/** Cenário de fallback (CSS) enquanto o .gif do quarto não existe ou falha ao carregar. */
+/** Cenário de fallback (CSS) enquanto a imagem (.png) do quarto não existe ou falha ao carregar. */
 function RoomFallback({ night }: { night: boolean }) {
   const b = TV_SCREEN_BOUNDS;
   return (
@@ -84,27 +124,32 @@ export function PlayerPage({ onOpenAdmin }: Props) {
 
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
   const [quarantine, setQuarantine] = useState<Record<string, number>>({});
-  const [choice, setChoice] = useState<ChannelChoice>("auto");
   const [on, setOn] = useState(false);
   const [ended, setEnded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [osd, setOsd] = useState<{ title: string; channel: "day" | "night" | "live" } | null>(null);
-  const [pinOpen, setPinOpen] = useState(false);
+  const [standbyFading, setStandbyFading] = useState(false);
+  const [viewport, setViewport] = useState(() => ({ w: window.innerWidth || 1280, h: window.innerHeight || 720 }));
+  const [fit, setFit] = useState(() => estimateFit(false));
   const [isVideoExpanded, setIsVideoExpanded] = useState(false);
   const [roomImgFailed, setRoomImgFailed] = useState<Record<string, boolean>>({});
   const [, setTick] = useState(0);
 
   const input = state
-    ? { state, videos, realNowMs: Date.now(), serverOffsetMs: clockOffsetMs, choice, excluded, localQuarantine: quarantine }
+    ? { state, videos, realNowMs: Date.now(), serverOffsetMs: clockOffsetMs, choice: "auto" as const, excluded, localQuarantine: quarantine }
     : null;
   const pb = input ? resolvePlayback(input) : null;
   const target = pb?.target ?? null;
   const sleeping = pb?.effectiveMode === "sleep";
   const anyPlayable = videos.some((v) => v.enabled && v.embeddable && (v.isLive || v.durationSeconds > 0));
   const mountPlayer = status === "ready" && anyPlayable;
-  const available = state && pb ? availableChannels(state, videos, pb.effectiveNowMs) : [];
+  const zoomed = on && !sleeping;
+  const expanded = zoomed && isVideoExpanded;
+  const camera = computeCamera(viewport.w, viewport.h);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const tvRef = useRef<HTMLDivElement>(null);
+  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerRef = useRef<YTPlayerLike | null>(null);
   const readyRef = useRef(false);
   const slotRef = useRef<string | null>(null);
@@ -126,15 +171,27 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   excludedRef.current = excluded;
   sendRef.current = send;
 
-  // Comandos manuais dos pais prevalecem e atualizam a seleção local.
-  const modeKey = state ? `${state.mode}:${state.modeUntil}` : null;
-  const prevModeKey = useRef(modeKey);
   useEffect(() => {
-    if (prevModeKey.current !== modeKey) {
-      prevModeKey.current = modeKey;
-      setChoice("auto");
-    }
-  }, [modeKey]);
+    const onResize = () => setViewport({ w: window.innerWidth || 1280, h: window.innerHeight || 720 });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Enquadra o iframe lógico (1920x1080) dentro da tela da TV via transform: scale.
+  useEffect(() => {
+    const el = tvRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setFit(w > 0 && h > 0 ? Math.min(w / PLAYER_LOGICAL_WIDTH, h / PLAYER_LOGICAL_HEIGHT) : estimateFit(expanded));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mountPlayer, expanded]);
 
   // Tela Cheia ↔ Modo Quarto: o servidor manda; o toque local (se permitido) vale até o próximo valor do servidor.
   const serverExpanded = state ? Boolean(state.videoExpanded) : null;
@@ -284,17 +341,21 @@ export function PlayerPage({ onOpenAdmin }: Props) {
       .then((YT) => {
         if (cancelled) return;
         player = new YT.Player(mount, {
-          width: "100%",
-          height: "100%",
+          width: String(PLAYER_LOGICAL_WIDTH),
+          height: String(PLAYER_LOGICAL_HEIGHT),
           playerVars: buildPlayerVars(),
           events: {
             onReady: () => {
               if (cancelled) return;
               readyRef.current = true;
+              applyHighQuality(playerRef.current ?? player);
+              tryUnloadCaptions(playerRef.current ?? player);
               applyMute();
               sync();
             },
+            onApiChange: () => tryUnloadCaptions(playerRef.current ?? player),
             onStateChange: (e) => {
+              if (e.data === YT_STATE.BUFFERING || e.data === YT_STATE.PLAYING) applyHighQuality(playerRef.current ?? player);
               if (e.data === YT_STATE.ENDED && onRef.current && !sleepingRef.current) {
                 endedRef.current = true;
                 setEnded(true);
@@ -367,7 +428,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   // Estado novo, exclusões ou escolha de canal: ressincroniza na hora.
   useEffect(() => {
     sync();
-  }, [state, videos, excluded, quarantine, choice, sync]);
+  }, [state, videos, excluded, quarantine, sync]);
 
   useEffect(() => {
     applyMute();
@@ -396,6 +457,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   useEffect(
     () => () => {
       if (osdTimer.current) clearTimeout(osdTimer.current);
+      if (fadeTimer.current) clearTimeout(fadeTimer.current);
       clearCurtainTimer();
       releaseWakeLock();
     },
@@ -420,19 +482,16 @@ export function PlayerPage({ onOpenAdmin }: Props) {
       /* ignora */
     }
     void requestWakeLock();
+    setStandbyFading(true);
+    if (fadeTimer.current) clearTimeout(fadeTimer.current);
+    fadeTimer.current = setTimeout(() => setStandbyFading(false), STANDBY_FADE_MS);
     setOn(true);
   };
 
-  const leaveToAdmin = () => {
-    try {
-      void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
-    } catch {
-      /* sem fullscreen */
-    }
-    setPinOpen(false);
-    onOpenAdmin();
-  };
+  // O botão redondo de 3 s já sai do fullscreen; aqui só navega (sem PIN na TV).
+  const leaveToAdmin = () => onOpenAdmin();
 
+  let hotspotTheme: "day" | "night" = "night";
   let content: ReactNode;
   if (status === "loading") {
     content = (
@@ -461,38 +520,42 @@ export function PlayerPage({ onOpenAdmin }: Props) {
       channel === "night" || (channel !== "day" && scheduledModeAt(pb.effectiveNowMs, state, state.timezone) === "night")
         ? "night"
         : "day";
+    hotspotTheme = sleeping ? "night" : theme;
     let overlay: ReactNode = null;
     if (sleeping) {
-      overlay = null; // a SleepScreen vive dentro da tela da TV (ver abaixo)
+      overlay = null; // a SleepScreen cobre a tela inteira (ver abaixo)
     } else if (!target || !channel) {
       overlay = (
         <Shell>
           <section className="tv-panel max-w-md">
             <h2 className="tv-heading">Sem programação agora</h2>
           </section>
-          {!on && available.length > 0 && (
-            <ChannelPicker value={choice} available={available} onChange={setChoice} variant="standby" />
-          )}
         </Shell>
       );
-    } else if (!on) {
+    } else if (!on || standbyFading) {
       const night = theme === "night";
       overlay = (
         <main
           data-testid="standby"
           data-theme={theme}
-          className={`fixed inset-0 z-20 flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-8 text-center ${
-            night ? "bg-[#1f1530] text-[#ffe8c7]" : "bg-[#fff3d6] text-[#3b2a14]"
-          }`}
+          aria-hidden={on ? true : undefined}
+          className={`fixed inset-0 z-20 flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-8 text-center transition-opacity duration-700 ease-out motion-reduce:transition-none ${
+            on ? "pointer-events-none opacity-0" : "opacity-100"
+          } ${night ? "bg-[#1f1530] text-[#ffe8c7]" : "bg-[#fbf1c7] text-[#3c3836]"}`}
         >
           <h1 className="tv-logo">TutoTV</h1>
-          <p className="max-w-full rounded-full border-4 border-[var(--color-tv-cyan)] bg-[var(--color-tv-panel)] px-5 py-2 text-lg font-bold text-[var(--color-tv-cream)]">
+          <p
+            className={`max-w-full rounded-full border-4 px-5 py-2 text-lg font-bold ${
+              night
+                ? "border-[var(--color-tv-cyan)] bg-[var(--color-tv-panel)] text-[var(--color-tv-cream)]"
+                : "border-[#d79921] bg-[#f2e5bc] text-[#3c3836]"
+            }`}
+          >
             <span className="line-clamp-2 break-words">
               {PILL_LABEL[channel]} · Agora: {target.item.title}
             </span>
           </p>
-          <ChannelPicker value={choice} available={available} onChange={setChoice} variant="standby" />
-          <button type="button" className="tv-power" onClick={turnOn}>
+          <button type="button" className="tv-power" tabIndex={on ? -1 : undefined} onClick={turnOn}>
             Ligar TV
           </button>
         </main>
@@ -500,99 +563,127 @@ export function PlayerPage({ onOpenAdmin }: Props) {
     }
     const allowTouch = Boolean(state.allowTouchExpand);
     const showClock = state.showClock !== false;
-    const expanded = on && !sleeping && isVideoExpanded;
     const roomNight = sleeping || theme === "night";
-    const roomImg = roomNight ? "bg-room-night.gif" : "bg-room-day.gif";
+    const roomImg = roomNight ? "bg-room-night.png" : "bg-room-day.png";
     const toggleExpand = () => {
       const next = !isVideoExpanded;
       setIsVideoExpanded(next);
       send({ type: "videoExpanded", expanded: next });
     };
-    const showStage = mountPlayer || sleeping;
     const bounds = TV_SCREEN_BOUNDS;
     content = (
       <>
-        {showStage && (
+        {mountPlayer && (
           <div data-testid="room-stage" className="fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#11111b]">
-            <div data-testid="room" data-theme={roomNight ? "night" : "day"} className="relative aspect-video w-[min(100vw,calc(100dvh*16/9))] max-h-full max-w-full shrink-0 overflow-hidden">
-              <RoomFallback night={roomNight} />
-              {!roomImgFailed[roomImg] && (
-                <img
-                  key={roomImg}
-                  data-testid="room-bg"
-                  src={`${import.meta.env.BASE_URL}${roomImg}`}
-                  alt=""
-                  aria-hidden="true"
-                  draggable={false}
-                  className="absolute inset-0 h-full w-full select-none object-cover"
-                  onError={() => setRoomImgFailed((f) => ({ ...f, [roomImg]: true }))}
-                />
-              )}
-              {/* Mesmo elemento nos dois modos: só as classes mudam, então o YT.Player não é remontado. */}
+            {/* Cenário "cover": preenche a tela sem faixas laterais; o excesso é cortado pelo palco. */}
+            <div data-testid="room" data-theme={roomNight ? "night" : "day"} className="relative aspect-video w-[max(100vw,calc(100dvh*16/9))] shrink-0 overflow-hidden">
+              {/* Câmera: cenário + tv-screen no mesmo container transformável (zoom contínuo na TV). */}
               <div
-                data-testid="tv-screen"
-                data-expanded={expanded}
-                style={expanded ? undefined : { top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height }}
-                className={`overflow-hidden bg-black transition-all duration-300 motion-reduce:transition-none ${
-                  expanded ? "fixed inset-0 z-30 h-screen w-screen rounded-none" : "absolute rounded-[2.5%]"
-                }`}
+                data-testid="room-camera"
+                data-zoomed={zoomed}
+                className="room-camera absolute inset-0"
+                style={{
+                  transformOrigin: ZOOM_ORIGIN,
+                  transform: zoomed && !expanded ? `translate(${camera.tx}px, ${camera.ty}px) scale(${camera.zoom})` : "none",
+                  // Em Tela Cheia o container não pode manter transform (o `fixed` do tv-screen dependeria dele).
+                  transition: expanded ? "none" : undefined,
+                }}
               >
-                <div ref={containerRef} className="tv-player absolute inset-0" />
-                {on && loading && !ended && !sleeping && (
-                  <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />
-                )}
-                {on && ended && !sleeping && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
-                {on && (
-                  <div
-                    data-testid="touch-shield"
+                <RoomFallback night={roomNight} />
+                {!roomImgFailed[roomImg] && (
+                  <img
+                    key={roomImg}
+                    data-testid="room-bg"
+                    src={`${import.meta.env.BASE_URL}${roomImg}`}
+                    alt=""
                     aria-hidden="true"
-                    className="absolute inset-0 z-10"
-                    onPointerDown={(e) => e.preventDefault()}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      if (allowTouch && !sleeping) toggleExpand();
-                    }}
-                    onContextMenu={(e) => e.preventDefault()}
+                    draggable={false}
+                    className="absolute inset-0 h-full w-full select-none object-cover"
+                    onError={() => setRoomImgFailed((f) => ({ ...f, [roomImg]: true }))}
                   />
                 )}
-                {sleeping && <SleepScreen childName={state.childName} />}
+                {/* Mesmo elemento nos dois modos: só as classes mudam, então o YT.Player não é remontado. */}
                 <div
-                  aria-hidden="true"
-                  data-testid="crt-overlay"
-                  className="pointer-events-none absolute inset-0 z-[12] rounded-[inherit]"
-                  style={{ boxShadow: "inset 0 0 6vmin 1vmin rgba(0,0,0,0.55), inset 0 0 1.5vmin rgba(255,255,255,0.08)" }}
-                />
-                {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} />}
-                {showClock && (on || sleeping) && (
-                  <VideoClock
-                    nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)}
-                    timezone={state.timezone}
-                    dim={sleeping}
+                  ref={tvRef}
+                  data-testid="tv-screen"
+                  data-expanded={expanded}
+                  style={expanded ? undefined : { top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height }}
+                  className={`overflow-hidden bg-black transition-all duration-300 motion-reduce:transition-none ${
+                    expanded ? "fixed inset-0 z-30 h-screen w-screen rounded-none" : "absolute rounded-[2.5%]"
+                  }`}
+                >
+                  {/* iframe em 1920x1080 lógicos, reduzido por scale para caber na tela da TV. */}
+                  <div
+                    ref={containerRef}
+                    data-testid="tv-player"
+                    className="tv-player absolute left-1/2 top-1/2"
+                    style={{
+                      width: PLAYER_LOGICAL_WIDTH,
+                      height: PLAYER_LOGICAL_HEIGHT,
+                      transform: `translate(-50%, -50%) scale(${fit})`,
+                      transformOrigin: "center center",
+                    }}
                   />
-                )}
-                {allowTouch && on && !sleeping && (
-                  <button
-                    type="button"
-                    data-testid="expand-toggle"
-                    aria-label={expanded ? "Voltar para o Modo TV" : "Expandir para Tela Cheia"}
-                    onClick={toggleExpand}
-                    className="absolute bottom-2 right-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/40 text-lg text-white/70 backdrop-blur-sm hover:bg-black/60 hover:text-white focus-visible:text-white"
+                  {on && loading && !ended && !sleeping && (
+                    <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />
+                  )}
+                  {on && ended && !sleeping && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
+                  {on && (
+                    <div
+                      data-testid="touch-shield"
+                      aria-hidden="true"
+                      className="absolute inset-0 z-10"
+                      onPointerDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (allowTouch && !sleeping) toggleExpand();
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
+                    />
+                  )}
+                  <div
+                    aria-hidden="true"
+                    data-testid="crt-overlay"
+                    className="pointer-events-none absolute inset-0 z-[12] rounded-[inherit]"
+                    style={{ boxShadow: "inset 0 0 6vmin 1vmin rgba(0,0,0,0.55), inset 0 0 1.5vmin rgba(255,255,255,0.08)" }}
+                  />
+                  {/* Camada de HUD: compensa o zoom da câmera para OSD/relógio/botão manterem tamanho de tela. */}
+                  <div
+                    data-testid="tv-hud"
+                    className="pointer-events-none absolute left-0 top-0 z-20"
+                    style={
+                      zoomed && !expanded
+                        ? { width: `${camera.zoom * 100}%`, height: `${camera.zoom * 100}%`, transform: `scale(${1 / camera.zoom})`, transformOrigin: "0 0" }
+                        : { width: "100%", height: "100%" }
+                    }
                   >
-                    <span aria-hidden="true">{expanded ? "⤡" : "⤢"}</span>
-                  </button>
-                )}
+                      {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} theme={theme} />}
+                      {showClock && on && !sleeping && (
+                        <VideoClock nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)} timezone={state.timezone} theme={theme} />
+                      )}
+                      {allowTouch && on && !sleeping && (
+                        <button
+                          type="button"
+                          data-testid="expand-toggle"
+                          aria-label={expanded ? "Voltar para o Modo TV" : "Expandir para Tela Cheia"}
+                          onClick={toggleExpand}
+                          className="pointer-events-auto absolute bottom-2 right-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/40 text-lg text-white/70 backdrop-blur-sm hover:bg-black/60 hover:text-white focus-visible:text-white"
+                        >
+                          <span aria-hidden="true">{expanded ? "⤡" : "⤢"}</span>
+                        </button>
+                      )}
+                  </div>
+                </div>
               </div>
-              {on && !sleeping && !expanded && (
-                <ChannelPicker
-                  value={choice}
-                  available={available}
-                  onChange={setChoice}
-                  variant="player"
-                  className="absolute bottom-2 left-1/2 z-20 w-[96%] -translate-x-1/2"
-                />
-              )}
             </div>
           </div>
+        )}
+        {sleeping && (
+          <SleepScreen
+            showClock={showClock}
+            nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)}
+            timezone={state.timezone}
+          />
         )}
         {overlay}
       </>
@@ -602,9 +693,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   return (
     <>
       {content}
-      <HiddenParentHotspot onUnlock={() => setPinOpen(true)} />
-      {pinOpen && <PinModal onClose={() => setPinOpen(false)} onSuccess={leaveToAdmin} />}
+      <HiddenParentHotspot theme={hotspotTheme} onUnlock={leaveToAdmin} />
     </>
   );
 }
-

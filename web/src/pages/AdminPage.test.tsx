@@ -257,6 +257,49 @@ describe("abas de grade", () => {
     expect(screen.getByTestId("loop-info")).toHaveTextContent("1 live ativa");
   });
 
+  describe("playlists agrupadas", () => {
+    beforeEach(() => {
+      videos = [
+        mkVideo(1, { title: "Avulso 1", durationSeconds: 100 }),
+        mkVideo(2, { title: "Lista A1", durationSeconds: 200, playlistId: "PL1", playlistTitle: "Desenhos do Augusto" }),
+        mkVideo(3, { title: "Lista A2", durationSeconds: 300, playlistId: "PL1", playlistTitle: "Desenhos do Augusto" }),
+        mkVideo(4, { title: "Avulso 2", durationSeconds: 60 }),
+      ];
+    });
+
+    it("avulsos ficam soltos e a playlist vira um bloco recolhido com título, contagem, duração e seta", async () => {
+      await openPanel();
+      expect(screen.getByTestId("video-1")).toBeInTheDocument();
+      expect(screen.getByTestId("video-4")).toBeInTheDocument();
+      const group = screen.getByTestId("playlist-PL1");
+      const toggle = within(group).getByRole("button", { name: /Desenhos do Augusto/ });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(toggle).toHaveTextContent("2 vídeos · 08:20");
+      expect(toggle).toHaveTextContent("▶");
+      expect(screen.queryByTestId("video-2")).toBeNull();
+      expect(screen.queryByText("Lista A1")).toBeNull();
+    });
+
+    it("ao abrir lista os vídeos com Subir/Descer/Ativo/Remover funcionando e fecha de novo", async () => {
+      await openPanel();
+      const toggle = within(screen.getByTestId("playlist-PL1")).getByRole("button", { name: /Desenhos do Augusto/ });
+      await userEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const row = within(screen.getByTestId("video-2"));
+      expect(screen.getByTestId("video-3")).toBeInTheDocument();
+      expect(row.getByRole("button", { name: "Subir" })).toBeEnabled();
+      expect(row.getByRole("button", { name: "Descer" })).toBeEnabled();
+      expect(row.getByRole("switch", { name: "Desativar" })).toHaveTextContent("Ativo");
+      expect(row.getByRole("button", { name: "Remover" })).toBeInTheDocument();
+      await userEvent.click(row.getByRole("button", { name: "Descer" }));
+      expect(last("PUT", "/api/videos/reorder")!.body).toEqual({ grid: "day", ids: [1, 3, 2, 4] });
+      await userEvent.click(within(screen.getByTestId("video-3")).getByRole("switch", { name: "Desativar" }));
+      expect(last("PATCH", "/api/videos/3")!.body).toEqual({ enabled: false });
+      await userEvent.click(toggle);
+      expect(screen.queryByTestId("video-3")).toBeNull();
+    });
+  });
+
   it("importa vários links via POST /api/import e mostra o resumo completo", async () => {
     await openPanel();
     const box = screen.getByRole("textbox");
