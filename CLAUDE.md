@@ -12,7 +12,7 @@ exceto nas regras de "Limites", que valem sempre.
 - Não altere `CONTRACT.md`. Se discordar dele ou precisar mudar, pergunte ao orquestrador.
 - Fale só com o orquestrador. Nunca mande mensagem a outro worker.
 - Dúvida ou bloqueio: `orca orchestration ask --question "<texto>"` e espere a resposta.
-  (No Linux o comando pode ser `orca-ide`.)
+  Use sempre `"${ORCA_CLI_COMMAND:-orca}"` (nunca `orca-ide`, que resolve para um wrapper antigo em `~/.local/bin`).
 - Não adicione dependências novas sem perguntar.
 - Trabalhe apenas na sua branch. Não faça merge nem rebase em outras branches; só puxe a
   branch base para a sua (`git merge <branch-base>`) quando o orquestrador autorizar

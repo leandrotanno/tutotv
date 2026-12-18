@@ -13,7 +13,7 @@ workers do Claude Code (até 2 em paralelo), cada um no próprio git worktree.
 - NÃO PODE: fazer merge. Quem faz merge é o humano.
 
 ## CLI do Orca
-- Comando: `orca` (no Linux: `orca-ide`). Use o que responder a `command -v`.
+- Comando: Use sempre `"${ORCA_CLI_COMMAND:-orca}"` (nunca `orca-ide`, que resolve para um wrapper antigo em `~/.local/bin`).
 - Antes de tudo: `orca status --json`. Se falhar, PARE e avise o humano.
 - No início da sessão, leia uma vez: `orca skills get orchestration --full`.
 - NUNCA use: `orca orchestration reset`, `orchestration run`, `coordinator-start`.
