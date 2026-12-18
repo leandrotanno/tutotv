@@ -214,14 +214,17 @@ describe("controle remoto", () => {
 
   it("Mudo e Desligar ao fim alternam via POST /api/control", async () => {
     await openPanel();
+    expect(screen.getByRole("button", { name: "Mudo" })).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(screen.getByRole("button", { name: "Mudo" }));
     expect(last("POST", "/api/control")!.body).toEqual({ muted: true });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Mudo" })).toHaveAttribute("aria-pressed", "true"));
-    await userEvent.click(screen.getByRole("button", { name: "Mudo" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mudo (ligado)" })).toHaveAttribute("aria-pressed", "true"));
+    await userEvent.click(screen.getByRole("button", { name: "Mudo (ligado)" }));
     expect(last("POST", "/api/control")!.body).toEqual({ muted: false });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mudo" })).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.getByRole("button", { name: "Desligar ao fim" })).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(screen.getByRole("button", { name: "Desligar ao fim" }));
     expect(last("POST", "/api/control")!.body).toEqual({ sleepAfterCurrent: true });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Desligar ao fim" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Desligar ao fim (ativo)" })).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("Pular dispara POST /api/control/skip e trata 409 com aviso", async () => {
@@ -236,7 +239,7 @@ describe("controle remoto", () => {
   it("estado novo vindo do WS (outro celular) atualiza a tela", async () => {
     const ws = await openPanel();
     ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 5, muted: true }), videos });
-    expect(screen.getByRole("button", { name: "Mudo" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Mudo (ligado)" })).toHaveAttribute("aria-pressed", "true");
   });
 });
 

@@ -22,7 +22,7 @@ import {
 
 const OSD_MS = 3500;
 const DRIFT_SECONDS = 5;
-const CURTAIN_AFTER_PLAYING_MS = 1000;
+const CURTAIN_AFTER_PLAYING_MS = 2500;
 const STATUS_MS = 5000;
 const LIVE_QUARANTINE_MS = 10 * 60 * 1000;
 const REPORTED_ERRORS = [100, 101, 150];
@@ -102,7 +102,9 @@ export function PlayerPage({ onOpenAdmin }: Props) {
     }
   }, [modeKey]);
 
+  const lastOsdRef = useRef<{ title: string; channel: "day" | "night" | "live" } | null>(null);
   const showOsd = useCallback((title: string, channel: "day" | "night" | "live") => {
+    lastOsdRef.current = { title, channel };
     setOsd({ title, channel });
     if (osdTimer.current) clearTimeout(osdTimer.current);
     osdTimer.current = setTimeout(() => setOsd(null), OSD_MS);
@@ -266,6 +268,8 @@ export function PlayerPage({ onOpenAdmin }: Props) {
                   curtainTimer.current = null;
                   loadingRef.current = false;
                   setLoading(false);
+                  // reexibe o OSD ao abrir a cortina, para o título ficar visível logo após
+                  if (lastOsdRef.current) showOsd(lastOsdRef.current.title, lastOsdRef.current.channel);
                 }, CURTAIN_AFTER_PLAYING_MS);
               }
             },

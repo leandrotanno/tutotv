@@ -170,14 +170,20 @@ describe("Player fullscreen", () => {
     expect(screen.queryByTestId("player-osd")).toBeNull();
   });
 
-  it("cortina de carregamento some 1 s depois de PLAYING; ENDED mostra ended-curtain e avisa o servidor", async () => {
+  it("cortina de carregamento some 2,5 s depois de PLAYING e o OSD reaparece; ENDED mostra ended-curtain e avisa o servidor", async () => {
     const { player, ws } = await mountReady();
     powerOn();
     player.emitState(1);
-    await advance(999);
+    await advance(2499);
     expect(screen.getByTestId("loading-curtain")).toBeInTheDocument();
+    expect(screen.getByTestId("player-osd")).toBeInTheDocument();
     await advance(1);
     expect(screen.queryByTestId("loading-curtain")).toBeNull();
+    expect(screen.getByTestId("player-osd")).toHaveTextContent("Vídeo 1");
+    await advance(3499);
+    expect(screen.getByTestId("player-osd")).toBeInTheDocument();
+    await advance(1);
+    expect(screen.queryByTestId("player-osd")).toBeNull();
     player.emitState(0);
     expect(screen.getByTestId("ended-curtain")).toBeInTheDocument();
     expect(ws.messages("ended")).toEqual([{ type: "ended", youtubeId: "yt1" }]);

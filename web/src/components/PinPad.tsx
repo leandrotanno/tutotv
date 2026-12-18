@@ -28,7 +28,7 @@ export function PinPad({ value, onChange, length = 4, disabled }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const key = "pin-key flex min-h-14 items-center justify-center rounded-xl text-2xl font-bold disabled:opacity-50";
+  const key = "pin-key flex min-h-14 min-w-14 items-center justify-center rounded-xl text-2xl font-bold disabled:opacity-50";
   return (
     <div className="flex flex-col items-center gap-4">
       <div role="img" aria-label={`${value.length} de ${length} dígitos informados`} className="flex gap-3">
@@ -41,7 +41,7 @@ export function PinPad({ value, onChange, length = 4, disabled }: Props) {
           />
         ))}
       </div>
-      <div className="grid w-full max-w-[16rem] grid-cols-3 gap-3">
+      <div className="grid w-full max-w-[17rem] grid-cols-3 gap-3">
         {KEYS.map((k) => (
           <button key={k} type="button" disabled={disabled} className={key} onClick={() => add(k)}>
             {k}

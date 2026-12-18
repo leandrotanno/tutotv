@@ -24,7 +24,7 @@ interface Props {
 }
 
 const btn =
-  "min-h-12 rounded-xl px-4 font-bold border-2 border-ctp-surface1 bg-ctp-surface0 text-ctp-text hover:bg-ctp-surface1 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
+  "min-h-12 flex-1 whitespace-nowrap rounded-xl px-4 font-bold border-2 border-ctp-surface1 bg-ctp-surface0 text-ctp-text hover:bg-ctp-surface1 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
 const btnOn = "!border-ctp-mauve !bg-ctp-mauve !text-ctp-crust";
 
 export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode, onMute, onSkip, onSleepAfter }: Props) {
@@ -86,7 +86,7 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
         )}
       </div>
 
-      <div role="group" aria-label="Modo da TV" className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
+      <div role="group" aria-label="Modo da TV" className="mt-4 flex flex-wrap gap-2">
         {MODES.map((m) => (
           <button key={m.id} type="button" aria-pressed={state.mode === m.id} disabled={busy} onClick={() => onMode(m.id)} className={`${btn} ${state.mode === m.id ? btnOn : ""}`}>
             {m.label}
@@ -99,15 +99,15 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
         </p>
       )}
 
-      <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+      <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" aria-pressed={state.muted} disabled={busy} onClick={onMute} className={`${btn} ${state.muted ? btnOn : ""}`}>
-          Mudo
+          {state.muted ? "Mudo (ligado)" : "Mudo"}
         </button>
         <button type="button" disabled={busy} onClick={onSkip} className={btn}>
           Pular
         </button>
         <button type="button" aria-pressed={state.sleepAfterCurrent} disabled={busy} onClick={onSleepAfter} className={`${btn} ${state.sleepAfterCurrent ? btnOn : ""}`}>
-          Desligar ao fim
+          {state.sleepAfterCurrent ? "Desligar ao fim (ativo)" : "Desligar ao fim"}
         </button>
       </div>
     </section>
