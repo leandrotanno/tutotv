@@ -407,3 +407,33 @@ it("toast some sozinho", async () => {
     vi.useRealTimers();
   }
 });
+
+describe("Run 4: Modo TV / Tela Cheia e toggles", () => {
+  it("'Modo TV / Tela Cheia' envia POST /api/control { videoExpanded } e reflete o estado", async () => {
+    await openPanel();
+    const btn = () => screen.getByRole("button", { name: "Modo TV / Tela Cheia" });
+    expect(btn()).toHaveAttribute("aria-pressed", "false");
+    expect(btn()).toHaveTextContent("Modo TV (Quarto)");
+    await userEvent.click(btn());
+    expect(last("POST", "/api/control")!.body).toEqual({ videoExpanded: true });
+    await waitFor(() => expect(btn()).toHaveAttribute("aria-pressed", "true"));
+    expect(btn()).toHaveTextContent("Tela Cheia (ativo)");
+    await userEvent.click(btn());
+    expect(last("POST", "/api/control")!.body).toEqual({ videoExpanded: false });
+  });
+
+  it("toggles de Horários enviam PUT /api/settings { showClock } e { allowTouchExpand }", async () => {
+    await openPanel();
+    await tab("Horários");
+    const clock = screen.getByRole("switch", { name: "Exibir relógio na tela" });
+    const touch = screen.getByRole("switch", { name: "Permitir toque para Tela Cheia" });
+    expect(clock).toHaveAttribute("aria-checked", "true");
+    expect(touch).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(clock);
+    expect(last("PUT", "/api/settings")!.body).toEqual({ showClock: false });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Exibir relógio na tela" })).toHaveAttribute("aria-checked", "false"));
+    await userEvent.click(touch);
+    expect(last("PUT", "/api/settings")!.body).toEqual({ allowTouchExpand: true });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Permitir toque para Tela Cheia" })).toHaveAttribute("aria-checked", "true"));
+  });
+});

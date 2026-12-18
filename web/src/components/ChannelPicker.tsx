@@ -17,20 +17,20 @@ export function ChannelPicker({ value, available, onChange, variant, className =
     { id: "auto", label: "Auto" },
     ...available.map((c) => ({ id: c as ChannelChoice, label: CHANNEL_LABEL[c] })),
   ];
-  const size = variant === "standby" ? "min-h-12 px-5 text-lg" : "min-h-11 px-3 text-sm opacity-80 hover:opacity-100 focus-visible:opacity-100";
+  const size = variant === "standby" ? "min-h-12 px-4 text-base sm:px-5 sm:text-lg" : "min-h-11 px-3 text-sm opacity-80 hover:opacity-100 focus-visible:opacity-100";
   const inactive =
     variant === "standby"
       ? "border-[var(--color-tv-cyan)]/70 bg-[var(--color-tv-panel)] text-[var(--color-tv-cream)]"
       : "border-white/40 bg-black/75 text-white";
   return (
-    <div role="group" aria-label="Canal" data-testid="channel-picker" className={`flex flex-wrap justify-center gap-2 ${className}`}>
+    <div role="group" aria-label="Canal" data-testid="channel-picker" className={`flex max-w-full min-w-0 flex-wrap justify-center gap-2 ${className}`}>
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`${size} rounded-full border-2 font-bold backdrop-blur ${
+          className={`${size} max-w-full truncate rounded-full border-2 font-bold backdrop-blur ${
             value === o.id ? "border-current bg-white/90 text-black" : inactive
           }`}
         >

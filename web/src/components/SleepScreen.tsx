@@ -7,24 +7,30 @@ const STARS = [
   [90, 14, 0.9], [14, 55, 2.1], [86, 52, 0.4], [30, 70, 1.1], [70, 72, 1.9], [48, 85, 0.7],
 ] as const;
 
-/** Tela de Dormir: tema escuro e quente, lua que "respira", estrelas piscando. Sem controles. */
+/**
+ * Tela de Dormir: tema escuro e quente, lua que "respira", estrelas piscando. Sem controles.
+ * Ocupa a tela da TV apagada (container pai posicionado), então os tamanhos acompanham a largura dela.
+ */
 export function SleepScreen({ childName }: Props) {
   return (
-    <main
+    <section
       data-testid="sleep-screen"
-      className="fixed inset-0 z-20 flex flex-col items-center justify-center gap-6 overflow-hidden bg-gradient-to-b from-[#1b1224] via-[#2a1a2e] to-[#3a2230] px-6 text-center text-[#ffe8c7]"
+      className="@container absolute inset-0 z-[14] flex min-w-0 flex-col items-center justify-center gap-1 overflow-hidden bg-gradient-to-b from-[#1b1224] via-[#2a1a2e] to-[#3a2230] p-2 text-center sm:gap-3 sm:p-4 text-[#ffe8c7]"
     >
       {STARS.map(([x, y, d], i) => (
         <span
           key={i}
           aria-hidden="true"
-          className="sleep-star absolute h-1.5 w-1.5 rounded-full bg-[#ffe8c7]"
+          className="sleep-star absolute h-1 w-1 rounded-full bg-[#ffe8c7] sm:h-1.5 sm:w-1.5"
           style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${d}s` }}
         />
       ))}
-      <div aria-hidden="true" className="sleep-moon h-32 w-32 rounded-full bg-[#ffd9a0] shadow-[0_0_80px_20px_rgba(255,217,160,0.35)]" />
-      <h1 className="text-3xl font-black sm:text-5xl">A TutoTV foi dormir</h1>
-      <p className="text-xl font-semibold sm:text-2xl">Boa noite, {childName}</p>
-    </main>
+      <div
+        aria-hidden="true"
+        className="sleep-moon h-[clamp(1rem,10cqw,8rem)] w-[clamp(1rem,10cqw,8rem)] shrink-0 rounded-full bg-[#ffd9a0] shadow-[0_0_20px_4px_rgba(255,217,160,0.35)] sm:shadow-[0_0_40px_10px_rgba(255,217,160,0.35)]"
+      />
+      <h1 className="max-w-full break-words text-[clamp(0.625rem,6cqw,3rem)] font-black leading-tight">A TutoTV foi dormir</h1>
+      <p className="max-w-full break-words text-[clamp(0.5625rem,4cqw,1.75rem)] font-semibold leading-tight">Boa noite, {childName}</p>
+    </section>
   );
 }

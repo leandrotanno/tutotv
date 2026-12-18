@@ -36,6 +36,9 @@ export const mkState = (over: Partial<PublicState> = {}): PublicState => ({
   liveQuarantineUntil: {},
   version: 1,
   timezone: "America/Sao_Paulo",
+  showClock: true,
+  allowTouchExpand: false,
+  videoExpanded: false,
   ...over,
 });
 

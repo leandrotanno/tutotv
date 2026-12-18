@@ -14,12 +14,12 @@ interface Props {
 }
 
 const small =
-  "min-h-11 rounded-lg border-2 border-ctp-surface1 bg-ctp-surface0 px-3 text-sm font-bold text-ctp-text hover:bg-ctp-surface1 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
+  "min-h-11 max-w-full break-words rounded-lg border-2 border-ctp-surface1 bg-ctp-surface0 px-3 text-sm font-bold text-ctp-text hover:bg-ctp-surface1 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
 
 function Summary({ s }: { s: ImportSummary }) {
   return (
-    <section aria-label="Resumo da importação" className="rounded-xl bg-ctp-surface0 p-3 text-sm text-ctp-text">
-      <ul className="grid grid-cols-2 gap-x-4 gap-y-1">
+    <section aria-label="Resumo da importação" className="min-w-0 overflow-hidden rounded-xl bg-ctp-surface0 p-3 text-sm text-ctp-text">
+      <ul className="grid grid-cols-1 gap-x-4 gap-y-1 min-[360px]:grid-cols-2">
         <li>Adicionados: {s.added}</li>
         <li>Bloqueados: {s.blocked}</li>
         <li>Duplicados: {s.duplicates}</li>
@@ -27,11 +27,11 @@ function Summary({ s }: { s: ImportSummary }) {
         <li>Mixes ignorados: {s.ignoredMixes}</li>
         <li>Não encontrados: {s.notFound.length}</li>
       </ul>
-      {s.notFound.length > 0 && <p className="mt-2 break-all text-ctp-yellow">Não encontrados: {s.notFound.join(", ")}</p>}
+      {s.notFound.length > 0 && <p className="mt-2 break-all text-ctp-yellow [overflow-wrap:anywhere]">Não encontrados: {s.notFound.join(", ")}</p>}
       {s.errors.length > 0 && (
         <ul className="mt-2 list-disc pl-5 text-ctp-red">
           {s.errors.map((e, i) => (
-            <li key={i}>{e}</li>
+            <li key={i} className="break-words">{e}</li>
           ))}
         </ul>
       )}
@@ -74,9 +74,9 @@ export function GridTab({ grid, videos, busy, onImport, onReorder, onToggle, onR
 
   const fieldId = `import-${grid}`;
   return (
-    <div className="flex flex-col gap-4">
-      <form onSubmit={submit} className="flex flex-col gap-2">
-        <label htmlFor={fieldId} className="text-sm font-semibold text-ctp-subtext0">
+    <div className="flex min-w-0 flex-col gap-4">
+      <form onSubmit={submit} className="flex min-w-0 flex-col gap-2">
+        <label htmlFor={fieldId} className="break-words text-sm font-semibold text-ctp-subtext0">
           {grid === "live" ? "Cole links de lives" : "Cole links de vídeos ou playlists (um ou vários)"}
         </label>
         <textarea
@@ -84,7 +84,7 @@ export function GridTab({ grid, videos, busy, onImport, onReorder, onToggle, onR
           rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          className="w-full rounded-xl border-2 border-ctp-surface1 bg-ctp-crust p-3 text-ctp-text focus-visible:outline-2 focus-visible:outline-ctp-mauve"
+          className="w-full min-w-0 rounded-xl border-2 border-ctp-surface1 bg-ctp-crust p-3 text-ctp-text focus-visible:outline-2 focus-visible:outline-ctp-mauve"
         />
         <button type="submit" disabled={importing || !text.trim()} className="min-h-12 rounded-xl bg-ctp-mauve px-4 font-bold text-ctp-crust disabled:opacity-50">
           {importing ? "Importando…" : "Importar"}
@@ -93,19 +93,19 @@ export function GridTab({ grid, videos, busy, onImport, onReorder, onToggle, onR
 
       {summary && <Summary s={summary} />}
 
-      <p className="text-sm text-ctp-subtext0" data-testid="loop-info">
+      <p className="break-words text-sm text-ctp-subtext0" data-testid="loop-info">
         {grid === "live"
           ? `${playable.length} ${playable.length === 1 ? "live ativa" : "lives ativas"}`
           : `${playable.length} ${playable.length === 1 ? "vídeo" : "vídeos"} no loop · ${formatDuration(loopSeconds)}`}
       </p>
 
       {list.length === 0 ? (
-        <p className="rounded-xl bg-ctp-mantle p-4 text-center text-ctp-subtext0">Nenhum vídeo aqui ainda. Cole um link acima.</p>
+        <p className="break-words rounded-xl bg-ctp-mantle p-4 text-center text-ctp-subtext0">Nenhum vídeo aqui ainda. Cole um link acima.</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {list.map((v, i) => (
-            <li key={v.id} data-testid={`video-${v.id}`} className="rounded-xl bg-ctp-mantle p-3">
-              <div className="flex gap-3">
+            <li key={v.id} data-testid={`video-${v.id}`} className="min-w-0 overflow-hidden rounded-xl bg-ctp-mantle p-3">
+              <div className="flex min-w-0 gap-3">
                 <img src={v.thumbnailUrl} alt="" className="h-14 w-24 shrink-0 rounded-lg bg-ctp-surface0 object-cover" />
                 <div className="min-w-0 flex-1">
                   <p className={`line-clamp-2 break-words font-bold ${v.enabled ? "text-ctp-text" : "text-ctp-overlay0"}`}>{v.title}</p>
@@ -117,7 +117,7 @@ export function GridTab({ grid, videos, busy, onImport, onReorder, onToggle, onR
               </div>
               {confirmId === v.id ? (
                 <div role="alertdialog" aria-label={`Confirmar remoção de ${v.title}`} className="mt-3 flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-ctp-yellow">Remover este vídeo da grade?</span>
+                  <span className="min-w-0 break-words text-sm text-ctp-yellow">Remover este vídeo da grade?</span>
                   <button type="button" disabled={busy} className={`${small} !bg-ctp-red !text-ctp-crust`} onClick={() => { setConfirmId(null); onRemove(v); }}>
                     Sim, remover
                   </button>

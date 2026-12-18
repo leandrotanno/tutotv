@@ -34,8 +34,21 @@ export class ApiError extends Error {
 
 const NETWORK_MESSAGE = "Não foi possível falar com o servidor da TutoTV. Verifique sua conexão e tente de novo.";
 
+/**
+ * Prefixo das rotas de API/WS (sem barra final): VITE_API_BASE_URL quando definido,
+ * senão o BASE_URL do Vite ("/tutotv/" -> "/tutotv"; "/" -> "").
+ */
+export function getApiPrefix(
+  apiBase: string | undefined = import.meta.env.VITE_API_BASE_URL as string | undefined,
+  baseUrl: string = import.meta.env.BASE_URL,
+): string {
+  if (apiBase) return apiBase.replace(/\/+$/, "");
+  const b = (baseUrl || "/").replace(/\/+$/, "");
+  return b.startsWith("/") || b === "" ? b : `/${b}`;
+}
+
 async function request<T>(path: string, init: RequestInit & { auth?: boolean } = {}): Promise<T> {
-  const base = import.meta.env.VITE_API_BASE_URL ?? "";
+  const base = getApiPrefix();
   const { auth, ...rest } = init;
   const headers: Record<string, string> = { Accept: "application/json" };
   if (rest.body) headers["Content-Type"] = "application/json";
@@ -77,7 +90,7 @@ export const getState = () => request<FullState>("/api/state", { cache: "no-stor
 
 export const login = (pin: string) => request<{ token: string }>("/api/auth", { method: "POST", body: json({ pin }) });
 
-export const control = (body: { mode?: Mode; muted?: boolean; sleepAfterCurrent?: boolean }) =>
+export const control = (body: { mode?: Mode; muted?: boolean; sleepAfterCurrent?: boolean; videoExpanded?: boolean }) =>
   request<StateBundle>("/api/control", { method: "POST", body: json(body), auth: true });
 
 export const skip = () => request<StateBundle>("/api/control/skip", { method: "POST", auth: true });
@@ -99,6 +112,8 @@ export interface SettingsPatch {
   sleepStart?: string;
   childName?: string;
   simulatedTimeIso?: string | null;
+  showClock?: boolean;
+  allowTouchExpand?: boolean;
 }
 export const saveSettings = (body: SettingsPatch) =>
   request<StateBundle>("/api/settings", { method: "PUT", body: json(body), auth: true });

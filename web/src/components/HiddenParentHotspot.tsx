@@ -38,7 +38,7 @@ export function HiddenParentHotspot({ onUnlock }: Props) {
     <div
       data-testid="hidden-parent-hotspot"
       aria-hidden="true"
-      className="fixed left-0 top-0 z-30 h-16 w-16 touch-none select-none"
+      className="fixed left-0 top-0 z-50 h-16 w-16 touch-none select-none"
       onPointerDown={start}
       onPointerUp={cancel}
       onPointerCancel={cancel}

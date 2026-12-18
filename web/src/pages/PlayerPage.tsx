@@ -4,6 +4,7 @@ import { HiddenParentHotspot } from "../components/HiddenParentHotspot";
 import { PinModal } from "../components/PinModal";
 import { PlayerOsd } from "../components/PlayerOsd";
 import { SleepScreen } from "../components/SleepScreen";
+import { VideoClock } from "../components/VideoClock";
 import {
   availableChannels,
   resolvePlayback,
@@ -19,6 +20,12 @@ import {
   YT_STATE,
   type YTPlayerLike,
 } from "../lib/youtubePlayer";
+
+/**
+ * Posição e tamanho da tela da TV de tubo dentro do cenário 16:9 (bg-room-day.gif / bg-room-night.gif),
+ * em porcentagem do cenário. Ajuste estes valores para calibrar o vídeo sobre a TV da imagem.
+ */
+export const TV_SCREEN_BOUNDS = { top: "24%", left: "26%", width: "48%", height: "46%" };
 
 const OSD_MS = 3500;
 const DRIFT_SECONDS = 5;
@@ -46,6 +53,31 @@ function Shell({ children }: { children: ReactNode }) {
 
 const PILL_LABEL = { day: "Dia", night: "Noite", live: "Ao vivo" } as const;
 
+/** Cenário de fallback (CSS) enquanto o .gif do quarto não existe ou falha ao carregar. */
+function RoomFallback({ night }: { night: boolean }) {
+  const b = TV_SCREEN_BOUNDS;
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="room-fallback"
+      className={`absolute inset-0 overflow-hidden ${
+        night ? "bg-gradient-to-b from-[#1b1530] to-[#2a1f45]" : "bg-gradient-to-b from-[#ffe9b8] to-[#f5c98a]"
+      }`}
+    >
+      <div className={`absolute inset-x-0 bottom-0 h-[22%] ${night ? "bg-[#3a2a22]" : "bg-[#b97a4b]"}`} />
+      <div
+        className="absolute rounded-[4%] bg-gradient-to-b from-[#4a4458] to-[#2a2634] shadow-[0_1.5vmin_3vmin_rgba(0,0,0,0.45),inset_0_0_2vmin_rgba(0,0,0,0.6)]"
+        style={{
+          top: `calc(${b.top} - 3%)`,
+          left: `calc(${b.left} - 3%)`,
+          width: `calc(${b.width} + 6%)`,
+          height: `calc(${b.height} + 6%)`,
+        }}
+      />
+    </div>
+  );
+}
+
 export function PlayerPage({ onOpenAdmin }: Props) {
   const rt = useRealtime({ role: "player" });
   const { state, videos, clockOffsetMs, status, send } = rt;
@@ -58,6 +90,8 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   const [loading, setLoading] = useState(false);
   const [osd, setOsd] = useState<{ title: string; channel: "day" | "night" | "live" } | null>(null);
   const [pinOpen, setPinOpen] = useState(false);
+  const [isVideoExpanded, setIsVideoExpanded] = useState(false);
+  const [roomImgFailed, setRoomImgFailed] = useState<Record<string, boolean>>({});
   const [, setTick] = useState(0);
 
   const input = state
@@ -101,6 +135,12 @@ export function PlayerPage({ onOpenAdmin }: Props) {
       setChoice("auto");
     }
   }, [modeKey]);
+
+  // Tela Cheia ↔ Modo Quarto: o servidor manda; o toque local (se permitido) vale até o próximo valor do servidor.
+  const serverExpanded = state ? Boolean(state.videoExpanded) : null;
+  useEffect(() => {
+    if (serverExpanded !== null) setIsVideoExpanded(serverExpanded);
+  }, [serverExpanded]);
 
   const lastOsdRef = useRef<{ title: string; channel: "day" | "night" | "live" } | null>(null);
   const showOsd = useCallback((title: string, channel: "day" | "night" | "live") => {
@@ -423,7 +463,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
         : "day";
     let overlay: ReactNode = null;
     if (sleeping) {
-      overlay = <SleepScreen childName={state.childName} />;
+      overlay = null; // a SleepScreen vive dentro da tela da TV (ver abaixo)
     } else if (!target || !channel) {
       overlay = (
         <Shell>
@@ -458,35 +498,96 @@ export function PlayerPage({ onOpenAdmin }: Props) {
         </main>
       );
     }
+    const allowTouch = Boolean(state.allowTouchExpand);
+    const showClock = state.showClock !== false;
+    const expanded = on && !sleeping && isVideoExpanded;
+    const roomNight = sleeping || theme === "night";
+    const roomImg = roomNight ? "bg-room-night.gif" : "bg-room-day.gif";
+    const toggleExpand = () => setIsVideoExpanded((v) => !v);
+    const showStage = mountPlayer || sleeping;
+    const bounds = TV_SCREEN_BOUNDS;
     content = (
       <>
-        {mountPlayer && (
-          <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-black">
-            <div ref={containerRef} className="tv-player absolute inset-0" />
-            {on && loading && !ended && !sleeping && (
-              <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />
-            )}
-            {on && ended && !sleeping && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
-            {on && (
+        {showStage && (
+          <div data-testid="room-stage" className="fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden bg-[#11111b]">
+            <div data-testid="room" data-theme={roomNight ? "night" : "day"} className="relative aspect-video w-[min(100vw,calc(100dvh*16/9))] max-h-full max-w-full shrink-0 overflow-hidden">
+              <RoomFallback night={roomNight} />
+              {!roomImgFailed[roomImg] && (
+                <img
+                  key={roomImg}
+                  data-testid="room-bg"
+                  src={`${import.meta.env.BASE_URL}${roomImg}`}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="absolute inset-0 h-full w-full select-none object-cover"
+                  onError={() => setRoomImgFailed((f) => ({ ...f, [roomImg]: true }))}
+                />
+              )}
+              {/* Mesmo elemento nos dois modos: só as classes mudam, então o YT.Player não é remontado. */}
               <div
-                data-testid="touch-shield"
-                aria-hidden="true"
-                className="absolute inset-0 z-10"
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-              />
-            )}
-            {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} />}
-            {on && !sleeping && (
-              <ChannelPicker
-                value={choice}
-                available={available}
-                onChange={setChoice}
-                variant="player"
-                className="absolute bottom-3 right-3 z-20"
-              />
-            )}
+                data-testid="tv-screen"
+                data-expanded={expanded}
+                style={expanded ? undefined : { top: bounds.top, left: bounds.left, width: bounds.width, height: bounds.height }}
+                className={`overflow-hidden bg-black transition-all duration-300 motion-reduce:transition-none ${
+                  expanded ? "fixed inset-0 z-30 h-screen w-screen rounded-none" : "absolute rounded-[2.5%]"
+                }`}
+              >
+                <div ref={containerRef} className="tv-player absolute inset-0" />
+                {on && loading && !ended && !sleeping && (
+                  <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />
+                )}
+                {on && ended && !sleeping && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
+                {on && (
+                  <div
+                    data-testid="touch-shield"
+                    aria-hidden="true"
+                    className="absolute inset-0 z-10"
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (allowTouch && !sleeping) toggleExpand();
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
+                  />
+                )}
+                {sleeping && <SleepScreen childName={state.childName} />}
+                <div
+                  aria-hidden="true"
+                  data-testid="crt-overlay"
+                  className="pointer-events-none absolute inset-0 z-[12] rounded-[inherit]"
+                  style={{ boxShadow: "inset 0 0 6vmin 1vmin rgba(0,0,0,0.55), inset 0 0 1.5vmin rgba(255,255,255,0.08)" }}
+                />
+                {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} />}
+                {showClock && (on || sleeping) && (
+                  <VideoClock
+                    nowMs={Date.now() + clockOffsetMs + (state.simulatedOffsetMs ?? 0)}
+                    timezone={state.timezone}
+                    dim={sleeping}
+                  />
+                )}
+                {allowTouch && on && !sleeping && (
+                  <button
+                    type="button"
+                    data-testid="expand-toggle"
+                    aria-label={expanded ? "Voltar para o Modo TV" : "Expandir para Tela Cheia"}
+                    onClick={toggleExpand}
+                    className="absolute bottom-2 right-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/40 text-lg text-white/70 backdrop-blur-sm hover:bg-black/60 hover:text-white focus-visible:text-white"
+                  >
+                    <span aria-hidden="true">{expanded ? "⤡" : "⤢"}</span>
+                  </button>
+                )}
+              </div>
+              {on && !sleeping && !expanded && (
+                <ChannelPicker
+                  value={choice}
+                  available={available}
+                  onChange={setChoice}
+                  variant="player"
+                  className="absolute bottom-2 left-1/2 z-20 w-[96%] -translate-x-1/2"
+                />
+              )}
+            </div>
           </div>
         )}
         {overlay}
