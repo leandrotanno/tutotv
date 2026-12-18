@@ -21,13 +21,14 @@ interface Props {
   onMute: () => void;
   onSkip: () => void;
   onSleepAfter: () => void;
+  onToggleExpanded: () => void;
 }
 
 const btn =
-  "min-h-12 flex-1 whitespace-nowrap rounded-xl px-4 font-bold border-2 border-ctp-surface1 bg-ctp-surface0 text-ctp-text hover:bg-ctp-surface1 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
+  "min-h-12 min-w-0 flex-1 basis-[7rem] break-words rounded-xl px-3 py-1 font-bold border-2 border-ctp-surface1 bg-ctp-surface0 text-ctp-text hover:bg-ctp-surface1 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ctp-mauve";
 const btnOn = "!border-ctp-mauve !bg-ctp-mauve !text-ctp-crust";
 
-export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode, onMute, onSkip, onSleepAfter }: Props) {
+export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode, onMute, onSkip, onSleepAfter, onToggleExpanded }: Props) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setTick((n) => n + 1), 1000);
@@ -43,16 +44,16 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
   const liveDown = state.liveFallback || (state.mode === "live" && showNow && !now.isLive);
 
   return (
-    <section aria-labelledby="remote-title" className="rounded-2xl bg-ctp-mantle p-4 sm:p-5">
+    <section aria-labelledby="remote-title" className="min-w-0 overflow-hidden rounded-2xl bg-ctp-mantle p-3 sm:p-5">
       <h2 id="remote-title" className="mb-3 text-lg font-bold text-ctp-mauve">
         Controle remoto
       </h2>
-      <div className="flex gap-3" data-testid="now-playing">
+      <div className="flex min-w-0 gap-3" data-testid="now-playing">
         {showNow ? (
           <>
-            <img src={now.thumbnailUrl} alt={`Miniatura de ${now.title}`} className="h-16 w-28 shrink-0 rounded-lg bg-ctp-surface0 object-cover sm:h-20 sm:w-36" />
+            <img src={now.thumbnailUrl} alt={`Miniatura de ${now.title}`} className="h-14 w-24 shrink-0 rounded-lg bg-ctp-surface0 object-cover sm:h-20 sm:w-36" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs uppercase tracking-wider text-ctp-subtext0">
+              <p className="truncate text-xs uppercase tracking-wider text-ctp-subtext0">
                 Modo: {MODE_NAME[state.effectiveMode] ?? state.effectiveMode}
               </p>
               <p className="line-clamp-2 break-words font-bold text-ctp-text">{now.title}</p>
@@ -76,8 +77,8 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
             </div>
           </>
         ) : (
-          <div>
-            <p className="font-semibold text-ctp-text">
+          <div className="min-w-0">
+            <p className="break-words font-semibold text-ctp-text">
               {!online ? "Tablet desligado ou sem conexão" : state.effectiveMode === "sleep" ? "TV dormindo" : "Nada passando agora"}
             </p>
             <p className="text-sm text-ctp-subtext0">Modo: {MODE_NAME[state.effectiveMode] ?? state.effectiveMode}</p>
@@ -94,7 +95,7 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
         ))}
       </div>
       {state.mode !== "auto" && state.modeUntil !== null && (
-        <p className="mt-2 text-sm text-ctp-yellow">
+        <p className="mt-2 break-words text-sm text-ctp-yellow">
           Manual até {formatClock(state.modeUntil, state.timezone)}, depois volta ao Auto
         </p>
       )}
@@ -108,6 +109,17 @@ export function RemoteControl({ state, now, online, clockOffsetMs, busy, onMode,
         </button>
         <button type="button" aria-pressed={state.sleepAfterCurrent} disabled={busy} onClick={onSleepAfter} className={`${btn} ${state.sleepAfterCurrent ? btnOn : ""}`}>
           {state.sleepAfterCurrent ? "Desligar ao fim (ativo)" : "Desligar ao fim"}
+        </button>
+        <button
+          type="button"
+          aria-label="Modo TV / Tela Cheia"
+          aria-pressed={state.videoExpanded}
+          disabled={busy}
+          onClick={onToggleExpanded}
+          className={`${btn} ${state.videoExpanded ? btnOn : ""}`}
+        >
+          <span className="block">Modo TV / Tela Cheia</span>
+          <span className="block text-xs font-semibold">{state.videoExpanded ? "Tela Cheia (ativo)" : "Modo TV (Quarto)"}</span>
         </button>
       </div>
     </section>

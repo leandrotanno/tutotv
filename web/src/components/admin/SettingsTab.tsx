@@ -11,14 +11,14 @@ interface Props {
 }
 
 const input =
-  "min-h-12 w-full rounded-xl border-2 border-ctp-surface1 bg-ctp-crust px-3 text-ctp-text focus-visible:outline-2 focus-visible:outline-ctp-mauve";
-const primary = "min-h-12 rounded-xl bg-ctp-mauve px-4 font-bold text-ctp-crust disabled:opacity-50";
-const card = "flex flex-col gap-3 rounded-2xl bg-ctp-mantle p-4";
+  "min-h-12 w-full min-w-0 rounded-xl border-2 border-ctp-surface1 bg-ctp-crust px-3 text-ctp-text focus-visible:outline-2 focus-visible:outline-ctp-mauve";
+const primary = "min-h-12 max-w-full break-words rounded-xl bg-ctp-mauve px-4 font-bold text-ctp-crust disabled:opacity-50";
+const card = "flex min-w-0 flex-col gap-3 overflow-hidden rounded-2xl bg-ctp-mantle p-3 sm:p-4";
 
 function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-sm font-semibold text-ctp-subtext0">
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={id} className="break-words text-sm font-semibold text-ctp-subtext0">
         {label}
       </label>
       {children}
@@ -71,7 +71,7 @@ function Simulator({ state, busy, onSave }: Pick<Props, "state" | "busy" | "onSa
         Simulador de relógio
       </h3>
       {active && (
-        <p role="status" className="text-sm text-ctp-yellow">
+        <p role="status" className="break-words text-sm text-ctp-yellow">
           Simulador ativo: agora são {formatDateTime(Date.now() + (state.simulatedOffsetMs ?? 0), state.timezone)}
         </p>
       )}
@@ -93,7 +93,7 @@ function Simulator({ state, busy, onSave }: Pick<Props, "state" | "busy" | "onSa
         <button
           type="button"
           disabled={busy || !active}
-          className="min-h-12 rounded-xl border-2 border-ctp-surface1 bg-ctp-surface0 px-4 font-bold text-ctp-text disabled:opacity-50"
+          className="min-h-12 max-w-full break-words rounded-xl border-2 border-ctp-surface1 bg-ctp-surface0 px-4 font-bold text-ctp-text disabled:opacity-50"
           onClick={() => void onSave({ simulatedTimeIso: null }, "Voltou ao horário real.")}
         >
           Voltar ao horário real
@@ -132,7 +132,7 @@ function PinForm({ busy, onChangePin }: Pick<Props, "busy" | "onChangePin">) {
         </Field>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-ctp-red">
+        <p role="alert" className="break-words text-sm text-ctp-red">
           {error}
         </p>
       )}
@@ -143,11 +143,87 @@ function PinForm({ busy, onChangePin }: Pick<Props, "busy" | "onChangePin">) {
   );
 }
 
+function Toggle({
+  id,
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex min-h-12 min-w-0 items-center gap-3">
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-hint`}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={`relative h-11 w-16 shrink-0 rounded-full border-2 transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-ctp-mauve ${
+          checked ? "border-ctp-mauve bg-ctp-mauve" : "border-ctp-surface1 bg-ctp-surface0"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`absolute left-1 top-1/2 h-7 w-7 -translate-y-1/2 rounded-full bg-ctp-text transition-transform ${checked ? "translate-x-6 !bg-ctp-crust" : ""}`}
+        />
+      </button>
+      <div className="min-w-0 flex-1">
+        <label id={`${id}-label`} htmlFor={id} className="block break-words font-semibold text-ctp-text">
+          {label}
+        </label>
+        <p id={`${id}-hint`} className="break-words text-sm text-ctp-subtext0">
+          {hint}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ScreenToggles({ state, busy, onSave }: Pick<Props, "state" | "busy" | "onSave">) {
+  const showClock = state.showClock !== false;
+  const allowTouch = Boolean(state.allowTouchExpand);
+  return (
+    <section className={card} aria-labelledby="screen-title">
+      <h3 id="screen-title" className="font-bold text-ctp-mauve">
+        Tela da TV
+      </h3>
+      <Toggle
+        id="showClock"
+        label="Exibir relógio na tela"
+        hint="Mostra HH:MM no canto da tela da TV."
+        checked={showClock}
+        disabled={busy}
+        onChange={(next) => void onSave({ showClock: next }, next ? "Relógio ligado." : "Relógio desligado.")}
+      />
+      <Toggle
+        id="allowTouchExpand"
+        label="Permitir toque para Tela Cheia"
+        hint="Se desligado, só o painel dos pais alterna Modo TV e Tela Cheia."
+        checked={allowTouch}
+        disabled={busy}
+        onChange={(next) => void onSave({ allowTouchExpand: next }, next ? "Toque para Tela Cheia liberado." : "Toque para Tela Cheia bloqueado.")}
+      />
+    </section>
+  );
+}
+
 export function SettingsTab({ state, busy, onSave, onChangePin }: Props) {
   const formKey = `${state.dayStart}|${state.nightStart}|${state.sleepStart}|${state.childName}`;
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <ScheduleForm key={formKey} state={state} busy={busy} onSave={onSave} />
+      <ScreenToggles state={state} busy={busy} onSave={onSave} />
       <Simulator state={state} busy={busy} onSave={onSave} />
       <PinForm busy={busy} onChangePin={onChangePin} />
     </div>

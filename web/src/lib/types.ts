@@ -35,6 +35,9 @@ export interface PublicState {
   liveQuarantineUntil: Record<string, number>;
   version: number;
   timezone: string;
+  showClock: boolean;
+  allowTouchExpand: boolean;
+  videoExpanded: boolean;
 }
 
 export interface NowPlayingStatus {

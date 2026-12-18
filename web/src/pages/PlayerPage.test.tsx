@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { PlayerPage } from "./PlayerPage";
+import { PlayerPage, TV_SCREEN_BOUNDS } from "./PlayerPage";
 import { setYouTubeApiLoader } from "../lib/youtubePlayer";
 import { STATE_CACHE_KEY } from "../lib/useRealtime";
 import type { PublicState, Video } from "../lib/types";
@@ -401,5 +401,137 @@ describe("acesso oculto dos pais + PinModal", () => {
     await hold();
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
+  const screenEl = () => screen.getByTestId("tv-screen");
+  const roomSrc = () => screen.getByTestId("room-bg").getAttribute("src");
+
+  it("abre por padrão no Modo Quarto usando TV_SCREEN_BOUNDS e bg-room-day.gif de dia", async () => {
+    await mountReady();
+    powerOn();
+    expect(screenEl()).toHaveStyle({ top: TV_SCREEN_BOUNDS.top, left: TV_SCREEN_BOUNDS.left, width: TV_SCREEN_BOUNDS.width, height: TV_SCREEN_BOUNDS.height });
+    expect(screenEl()).toHaveClass("absolute", "overflow-hidden", "rounded-[2.5%]");
+    expect(screenEl()).not.toHaveClass("fixed");
+    expect(screen.getByTestId("room")).toHaveClass("aspect-video");
+    expect(roomSrc()).toMatch(/bg-room-day\.gif$/);
+    expect(screen.getByTestId("crt-overlay")).toHaveClass("pointer-events-none");
+  });
+
+  it("usa bg-room-night.gif à noite", async () => {
+    vi.setSystemTime(aligned(19, 0, 60, 10));
+    await mountReady([A, N]);
+    powerOn();
+    expect(roomSrc()).toMatch(/bg-room-night\.gif$/);
+  });
+
+  it("se o .gif falhar, remove a imagem e mantém o cenário CSS", async () => {
+    await mountReady();
+    powerOn();
+    fireEvent.error(screen.getByTestId("room-bg"));
+    expect(screen.queryByTestId("room-bg")).toBeNull();
+    expect(screen.getByTestId("room-fallback")).toBeInTheDocument();
+  });
+
+  it("expandir via WS usa o mesmo container, sem recriar o player nem recarregar o vídeo", async () => {
+    const { player, ws } = await mountReady();
+    powerOn();
+    const before = screenEl();
+    const loads = player.loadVideoById.mock.calls.length;
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
+    expect(screenEl()).toBe(before);
+    expect(screenEl()).toHaveClass("fixed", "inset-0", "w-screen", "h-screen", "rounded-none", "z-30", "transition-all", "duration-300");
+    expect(FakePlayer.instances).toHaveLength(1);
+    expect(player.destroy).not.toHaveBeenCalled();
+    expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
+    expect(screenEl()).toBe(before);
+    expect(screenEl()).toHaveClass("absolute");
+    expect(player.destroy).not.toHaveBeenCalled();
+    expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
+  });
+
+  it("seletor de canal: no Standby e no Quarto sim; em Tela Cheia não", async () => {
+    const { ws } = await mountReady();
+    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+    powerOn();
+    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 2, videoExpanded: true }), videos: [A, B] });
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    ws.serverSend({ type: "state", serverTimeMs: Date.now(), state: mkState({ version: 3, videoExpanded: false }), videos: [A, B] });
+    expect(screen.getByTestId("channel-picker")).toBeInTheDocument();
+  });
+
+  it("allowTouchExpand=false: sem botão discreto e o toque não expande", async () => {
+    await mountReady();
+    powerOn();
+    expect(screen.queryByTestId("expand-toggle")).toBeNull();
+    fireEvent.click(screen.getByTestId("touch-shield"));
+    expect(screenEl()).not.toHaveClass("fixed");
+  });
+
+  it("allowTouchExpand=true: botão discreto e toque alternam Tela Cheia sem recarregar o vídeo", async () => {
+    const { player } = await mountReady([A, B], mkState({ allowTouchExpand: true }));
+    powerOn();
+    const loads = player.loadVideoById.mock.calls.length;
+    fireEvent.click(screen.getByTestId("touch-shield"));
+    expect(screenEl()).toHaveClass("fixed", "inset-0", "w-screen", "h-screen");
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Voltar para o Modo TV" }));
+    expect(screenEl()).not.toHaveClass("fixed");
+    fireEvent.click(screen.getByRole("button", { name: "Expandir para Tela Cheia" }));
+    expect(screenEl()).toHaveClass("fixed");
+    expect(FakePlayer.instances).toHaveLength(1);
+    expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
+  });
+
+  it("acesso oculto e PIN ficam acima da Tela Cheia", async () => {
+    await mountReady([A, B], mkState({ videoExpanded: true }));
+    powerOn();
+    expect(screenEl()).toHaveClass("z-30");
+    expect(screen.getByTestId("hidden-parent-hotspot")).toHaveClass("z-50");
+  });
+
+  it("Dormir: SleepScreen dentro da tela da TV, quarto noturno, sem Tela Cheia nem seletor", async () => {
+    vi.setSystemTime(aligned(22, 0, 150, 0));
+    await mountReady([A, B], mkState({ videoExpanded: true }));
+    expect(screenEl()).toContainElement(screen.getByTestId("sleep-screen"));
+    expect(screenEl()).not.toHaveClass("fixed");
+    expect(screen.getByTestId("room")).toHaveAttribute("data-theme", "night");
+    expect(roomSrc()).toMatch(/bg-room-night\.gif$/);
+    expect(screen.queryByTestId("channel-picker")).toBeNull();
+  });
+});
+
+describe("Relógio HH:MM", () => {
+  // T0 = 12:00 em America/Sao_Paulo
+  it("mostra a hora efetiva em 24 h dentro da tela da TV", async () => {
+    await mountReady();
+    powerOn();
+    const clock = screen.getByTestId("video-clock");
+    expect(clock).toHaveTextContent("12:00");
+    expect(screen.getByTestId("tv-screen")).toContainElement(clock);
+    expect(clock).toHaveClass("pointer-events-none", "font-mono", "top-2", "right-2");
+    expect(clock).not.toHaveClass("opacity-45");
+  });
+
+  it("soma simulatedOffsetMs (ex.: +3 h30 -> 15:30)", async () => {
+    await mountReady([A, B], mkState({ simulatedOffsetMs: 3.5 * 3_600_000 }));
+    powerOn();
+    expect(screen.getByTestId("video-clock")).toHaveTextContent("15:30");
+  });
+
+  it("no sleep fica visível com opacity-45", async () => {
+    vi.setSystemTime(aligned(22, 0, 150, 0));
+    await mountReady();
+    expect(screen.getByTestId("video-clock")).toHaveClass("opacity-45");
+    expect(screen.getByTestId("video-clock")).toHaveTextContent("22:00");
+  });
+
+  it("showClock=false não renderiza", async () => {
+    await mountReady([A, B], mkState({ showClock: false }));
+    powerOn();
+    expect(screen.queryByTestId("video-clock")).toBeNull();
   });
 });

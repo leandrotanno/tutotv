@@ -42,18 +42,18 @@ export function PinModal({ onClose, onSuccess }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="pin-title"
-        className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl bg-[#1e1e2e] p-6 text-[#cdd6f4]"
+        className="flex w-full min-w-0 max-w-sm flex-col items-center gap-4 rounded-2xl bg-[#1e1e2e] p-4 text-[#cdd6f4] sm:p-6"
       >
-        <h2 id="pin-title" className="text-xl font-bold">
+        <h2 id="pin-title" className="max-w-full break-words text-center text-xl font-bold">
           Digite o PIN
         </h2>
         <PinPad value={pin} onChange={change} disabled={busy} />
-        <p role="alert" className="min-h-6 text-center font-semibold text-[#f38ba8]">
+        <p role="alert" className="min-h-6 max-w-full break-words text-center font-semibold text-[#f38ba8]">
           {error}
         </p>
         <button type="button" onClick={onClose} className="min-h-12 rounded-lg px-4 font-semibold text-[#a6adc8] underline">

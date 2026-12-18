@@ -13,7 +13,7 @@ afterEach(() => {
 describe("HiddenParentHotspot", () => {
   it("é invisível, fixo no canto superior esquerdo e sem anel inicial", () => {
     render(<HiddenParentHotspot onUnlock={() => {}} />);
-    expect(spot()).toHaveClass("fixed", "left-0", "top-0", "z-30", "h-16", "w-16");
+    expect(spot()).toHaveClass("fixed", "left-0", "top-0", "z-50", "h-16", "w-16");
     expect(screen.queryByTestId("hidden-parent-ring")).toBeNull();
   });
 

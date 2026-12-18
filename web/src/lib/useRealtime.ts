@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, clearToken, getState } from "../services/api";
+import { ApiError, clearToken, getApiPrefix, getState } from "../services/api";
 import type { NowPlayingStatus, PublicState, StateBundle, Video } from "./types";
 
 export const STATE_CACHE_KEY = "tutotv:state-cache:v1";
@@ -52,13 +52,18 @@ export function backoffDelay(attempt: number): number {
   return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** attempt);
 }
 
-export function buildWsUrl(role: RealtimeRole, token?: string | null): string {
-  const apiBase = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  let origin: string;
-  if (apiBase) origin = apiBase.replace(/^http/, "ws").replace(/\/$/, "");
-  else origin = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
+export function buildWsUrl(
+  role: RealtimeRole,
+  token?: string | null,
+  apiBase: string | undefined = import.meta.env.VITE_API_BASE_URL as string | undefined,
+  baseUrl: string = import.meta.env.BASE_URL,
+): string {
+  const prefix = getApiPrefix(apiBase, baseUrl);
+  let root: string;
+  if (apiBase) root = prefix.replace(/^http/, "ws");
+  else root = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${prefix}`;
   const q = role === "admin" ? `role=admin&token=${encodeURIComponent(token ?? "")}` : "role=player";
-  return `${origin}/ws?${q}`;
+  return `${root}/ws?${q}`;
 }
 
 export type RealtimeStatus = "loading" | "error" | "ready";
