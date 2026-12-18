@@ -1,59 +1,45 @@
-# CONTRACT.md — TutoTV (Run 1: Importação do YouTube + Gestão de Grade)
+# CONTRACT.md — TutoTV (Run 2: Motor Linear + Player Fullscreen + Acesso Oculto)
 
 ## Visão geral
-Evolução do scaffold da Run 0 (PWA de TV linear estilo anos 90) adicionando:
-- persistência da grade de programação em SQLite com migration reversível;
-- importação de vídeo único e playlist (até 50 itens) via YouTube Data API v3;
-- endpoints REST de listagem, importação, reordenação atômica e remoção da grade;
-- navegação principal leve via History API (`/` e `/grade`) e tela mobile-first de gestão da grade.
+Evolução incremental sobre as Runs 0 e 1 (PWA de TV linear estilo anos 90 com `server/` em Fastify 5 + `better-sqlite3` + migrations SQL puras e `web/` em React 19 + Vite + Tailwind v4):
+- **Run 0 (mantida)**: scaffold, `GET /health`, 404 JSON em `/api/*`, estáticos SPA, PWA mínimo e `Dockerfile` multi-stage.
+- **Run 1 (mantida)**: migration reversível `001_create_schedule_items`, carregamento opcional de `.env`, importação do YouTube Data API v3, endpoints `/api/schedule*` e página `/grade`.
+- **Run 2 (nova)**: motor de TV linear ancorado no epoch, endpoint `GET /api/now-playing`, tela da criança em `/` (Standby `"Ligar TV"`, player fullscreen YouTube IFrame API, touch-shield, cortina preta no `ENDED`, OSD 3,5 s, ciclo de ressincronização 1 s, `visibilitychange`, Wake Lock, cache offline em `localStorage`, tratamento local de `onError`) e acesso oculto de 3 s para `/grade`.
 
-Mantêm-se integralmente as convenções da Run 0 (`npm`, `node:22-slim`, scripts de `server/package.json` e `web/package.json`, `GET /health`, `404` JSON em `/api/*` desconhecidas, estáticos/fallback SPA e PWA mínimo).
+Fora de escopo desta Run 2 (Runs 3 e 4): múltiplas grades (`Dia`/`Noite`/`Live`), WebSocket, tema Catppuccin, PIN de autenticação e mudanças no `manifest.webmanifest`.
 
 ## Convenções de projeto e scripts
 - Gerenciador de pacotes: `npm` com `package-lock.json` commitado em `server/` e `web/`.
 - Node alvo no container: `node:22-slim`.
+- Sem novas dependências em `server/package.json` nem em `web/package.json`.
 
 ### `server/package.json`
-Scripts obrigatórios:
-- `dev`: sobe servidor em desenvolvimento (watch)
-- `build`: compila TypeScript para `server/dist/` (entrypoint `server/dist/index.js`)
-- `start`: executa `node dist/index.js`
-- `test`: executa Vitest em modo não-interativo (`vitest run`)
-- `typecheck`: executa `tsc --noEmit`
+Scripts obrigatórios: `dev`, `build`, `start`, `test` (`vitest run`), `typecheck` (`tsc --noEmit`).
 
 ### `web/package.json`
-Scripts obrigatórios:
-- `dev`: executa `vite` com proxy de `/health` e `/api` para `VITE_API_TARGET` (default `http://127.0.0.1:3000`)
-- `build`: executa `vite build` gerando artefatos estáticos em `web/dist/`
-- `preview`: executa `vite preview`
-- `test`: executa Vitest em modo não-interativo (`vitest run`)
-- `typecheck`: executa `tsc --noEmit`
+Scripts obrigatórios: `dev` (proxy `/health` e `/api`), `build` (`web/dist/`), `preview`, `test` (`vitest run`), `typecheck` (`tsc --noEmit`).
 
 ## Variáveis de ambiente (`server/`)
 - `PORT`: porta HTTP (default `3000`)
 - `HOST`: endereço de bind (default `0.0.0.0`)
-- `DB_PATH`: caminho do arquivo SQLite (`better-sqlite3`). Default em runtime: `./data/tutotv.db` (criando diretório pai se não existir). Em testes: `:memory:`.
-- `STATIC_DIR`: diretório dos estáticos compilados do front-end. Default: caminho resolvido para `../web/dist` relativo à pasta `server/`. Se o diretório não existir, o servidor inicia normalmente sem montar estáticos.
-- `YOUTUBE_API_KEY`: chave da YouTube Data API v3 (nunca versionada nem registrada em código, logs ou respostas).
-  - Carregamento: `server/` lê primeiro `process.env.YOUTUBE_API_KEY`. Se não estiver definida no ambiente do processo, carrega variáveis de `.env` (sem sobrescrever variáveis já existentes em `process.env`), verificando nesta ordem: `.env` no diretório atual (`process.cwd()`), `server/.env` e `.env` na raiz do repositório (`../.env` relativo a `server/`). Se nenhum arquivo `.env` existir, o servidor sobe normalmente.
-  - Se `YOUTUBE_API_KEY` estiver ausente ao chamar `POST /api/schedule/import`, responder `503 Service Unavailable`.
+- `DB_PATH`: caminho do arquivo SQLite (`better-sqlite3`). Default: `./data/tutotv.db`. Em testes: `:memory:`.
+- `STATIC_DIR`: diretório dos estáticos compilados do front-end (default `../web/dist` relativo a `server/`).
+- `YOUTUBE_API_KEY`: chave da YouTube Data API v3 (carregada de `process.env` ou `.env` via `server/src/env.ts`; nunca versionada nem registrada em logs/respostas).
 
 ## Banco de dados e migrations (`server/migrations/`)
-- Controle de migrations na tabela `schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`.
-- Migration reversível `001_create_schedule_items`:
-  - `server/migrations/001_create_schedule_items.up.sql`
-  - `server/migrations/001_create_schedule_items.down.sql`
-- Executada automaticamente de forma idempotente na inicialização do app/banco (`migrateUp(db)`), com `migrateDown(db)` exportado para reversão e testes.
-- Tabela `schedule_items`:
-  - `id INTEGER PRIMARY KEY AUTOINCREMENT`
-  - `youtube_id TEXT NOT NULL` (permite duplicados — **sem** restrição `UNIQUE`)
-  - `title TEXT NOT NULL`
-  - `duration_seconds INTEGER NOT NULL CHECK (duration_seconds > 0)`
-  - `thumbnail_url TEXT NOT NULL`
-  - `position INTEGER NOT NULL` (inteiro baseado em 0: `0, 1, 2, ...`, mantido contíguo após inserções, reordenações e remoções)
-  - `created_at TEXT NOT NULL` (ISO-8601 UTC)
-  - `updated_at TEXT NOT NULL` (ISO-8601 UTC)
-- Índice: `idx_schedule_items_position` em `schedule_items(position)`.
+- Sem novas migrations nesta Run 2. Mantém integralmente `schema_migrations` e `001_create_schedule_items.{up,down}.sql`:
+  - `schedule_items (id, youtube_id, title, duration_seconds CHECK (> 0), thumbnail_url, position, created_at, updated_at)` com índice `idx_schedule_items_position` e permissão a `youtube_id` duplicado.
+
+## Motor linear (regra exata — igual no back-end e no front-end)
+Dada uma lista ordenada de itens com `durationSeconds > 0` e um instante `nowMs` (epoch UTC em milissegundos):
+1. Se a lista estiver vazia (ou soma das durações `<= 0`), retorna `null`.
+2. `totalDurationSeconds = sum(item.durationSeconds)`.
+3. `epochSeconds = Math.floor(nowMs / 1000)`.
+4. `cycleSecond = ((epochSeconds % totalDurationSeconds) + totalDurationSeconds) % totalDurationSeconds`.
+5. Percorre os itens em ordem acumulando `elapsed`: no primeiro item onde `cycleSecond < elapsed + item.durationSeconds`:
+   - `index`: índice `0..N-1` do item na lista considerada;
+   - `offsetSeconds = cycleSecond - elapsed` (`0 <= offsetSeconds < item.durationSeconds`);
+   - `remainingSeconds = item.durationSeconds - offsetSeconds` (`1 <= remainingSeconds <= item.durationSeconds`).
 
 ## Modelos JSON da API
 
@@ -79,144 +65,94 @@ Scripts obrigatórios:
 }
 ```
 
-### `SkippedItem`
+### `NowPlayingInfo`
 ```json
 {
-  "youtubeId": "abc12345678",
-  "title": "Título indisponível",
-  "reason": "not_embeddable",
-  "message": "Este vídeo tem incorporação desativada pelo criador e não pode ser exibido na TutoTV."
+  "item": { /* ScheduleItem */ },
+  "index": 0,
+  "offsetSeconds": 42,
+  "remainingSeconds": 171
 }
 ```
-Valores válidos de `reason`: `"not_embeddable" | "not_found" | "live_or_no_duration"`.
 
-### Formato padrão de erro (`/api/*`)
+### `NowPlayingResponse`
 ```json
 {
-  "error": "Mensagem clara em português do Brasil."
+  "serverTimeMs": 1734480000000,
+  "totalDurationSeconds": 500,
+  "items": [],
+  "nowPlaying": null
 }
 ```
-Em `400` de importação de playlist onde nenhum vídeo pôde ser importado, a resposta inclui também `"skipped": SkippedItem[]`. Nunca vazar chave de API, SQL ou stack trace.
+
+### `SkippedItem` e formato padrão de erro (`/api/*`)
+- Mantidos integralmente da Run 1 (`{ "error": "Mensagem em pt-BR." }`, e `"skipped"` opcional no `400` de playlist sem itens importáveis). Nunca vazar chave de API, SQL ou stack trace.
 
 ## API HTTP (`server/`)
 
-### `GET /health` (mantido da Run 0)
-Verifica saúde do servidor e executa consulta simples no SQLite (`SELECT 1`).
-- **Sucesso**: `200 OK`, `{ "status": "ok", "database": "ok" }`.
-- **Falha no banco**: `503 Service Unavailable`, `{ "status": "error", "database": "error" }`.
+### Mantidos intactos das Runs 0 e 1
+- `GET /health` → `200 { status: "ok", database: "ok" }` ou `503 { status: "error", database: "error" }`.
+- `GET /api/schedule` → `200 { items, totalDurationSeconds }`.
+- `POST /api/schedule/import` → `201 { sourceType, imported, skipped, truncated, limit: 50 }` (ou `400`/`502`/`503`).
+- `PUT /api/schedule/reorder` → `200 { items, totalDurationSeconds }` (ou `400`).
+- `DELETE /api/schedule/:id` → `200 { items, totalDurationSeconds }` (ou `400`/`404`).
+- Rotas `/api/*` desconhecidas → `404 { error: "Not Found" }`.
+- Estáticos + fallback SPA em `STATIC_DIR` (com precedência para `/health` e `/api/*`).
 
-### Rotas `/api/*` desconhecidas (mantido da Run 0)
-- Qualquer requisição para `/api/*` não mapeada retorna `404 Not Found` em JSON: `{ "error": "Not Found" }`.
-
-### Estáticos e fallback SPA (`web/dist/`, mantido da Run 0)
-Quando `STATIC_DIR` existir no disco:
-- Serve arquivos estáticos de `STATIC_DIR` na raiz `/`.
-- Para requisições `GET` sem correspondência de arquivo estático cujo caminho NÃO comece com `/api/` e NÃO seja `/health` (e não seja arquivo com extensão ausente), retorna `index.html`.
-- `GET /health` e `/api/*` têm sempre precedência sobre estáticos/SPA.
-
-### `GET /api/schedule`
-Lista todos os itens da grade ordenados por `position ASC, id ASC`.
-- **Sucesso**: `200 OK` com `ScheduleResponse` (`{ items, totalDurationSeconds }`).
-- Grade vazia retorna `200 OK` com `{ "items": [], "totalDurationSeconds": 0 }`.
-
-### `POST /api/schedule/import`
-Importa um vídeo único ou uma playlist do YouTube e adiciona os itens válidos ao final da grade, preservando a ordem original. Permite `youtube_id` duplicado (cada entrada ganha um `id` próprio).
-
-- **Request body (JSON)**:
+### `GET /api/now-playing` (novo na Run 2)
+Retorna a grade atual ordenada (`position ASC, id ASC`), o relógio do servidor e o vídeo/segundo exato no ar agora segundo o motor linear.
+- **Headers obrigatórios**: `Content-Type: application/json; charset=utf-8` e `Cache-Control: no-store`.
+- **Sucesso com itens (`200 OK`)**: `NowPlayingResponse` com `nowPlaying` preenchido (`{ item, index, offsetSeconds, remainingSeconds }`).
+- **Sucesso com grade vazia (`200 OK`)**:
   ```json
   {
-    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    "serverTimeMs": 1734480000000,
+    "totalDurationSeconds": 0,
+    "items": [],
+    "nowPlaying": null
   }
   ```
-- **Validação de URL**:
-  - `url` obrigatório, string não vazia após `trim()`, tamanho máximo 2048 caracteres; caso contrário `400 { "error": "Informe um link válido do YouTube." }`.
-  - Hosts permitidos: `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`.
-  - **Regra de classificação**:
-    - Playlist: caminho `/playlist` com query `list=<id>`, ou qualquer URL do YouTube com query `list=<id>` **sem** `v`.
-    - Vídeo único: `/watch?v=<id>` (mesmo se houver `list`), `youtu.be/<id>`, `/shorts/<id>`, `/embed/<id>`.
-    - Qualquer outro formato → `400 { "error": "Link do YouTube inválido. Use o link de um vídeo ou de uma playlist (/playlist?list=...)." }`.
-- **Regras da YouTube Data API v3**:
-  - Limite fixo por importação de playlist: **50 vídeos** (1 página de `playlistItems.list?part=contentDetails,snippet&maxResults=50`). Se `nextPageToken` vier preenchido, marcar `truncated: true`.
-  - Metadados obtidos via `videos.list?part=snippet,contentDetails,status&id=...`.
-  - Duração parseada de ISO-8601 (`contentDetails.duration`, ex.: `PT4M13S`, `PT1H2M3S`).
-  - Thumbnail: primeira disponível em `snippet.thumbnails` na ordem `high`, `medium`, `default`, `standard`, `maxres` (fallback `https://i.ytimg.com/vi/<youtubeId>/hqdefault.jpg`).
-  - Critérios de rejeição por vídeo:
-    1. Ausente/privado/removido → `reason: "not_found"`.
-    2. `status.embeddable === false` → `reason: "not_embeddable"`.
-    3. Duração ausente, `<= 0` (`PT0S`) ou transmissão ao vivo (`snippet.liveBroadcastContent !== "none"` sem duração finita positiva) → `reason: "live_or_no_duration"`, mensagem `"Vídeos ao vivo ou sem duração definida não são suportados na grade."`.
-- **Respostas**:
-  - **Sucesso (`201 Created`)**:
-    ```json
-    {
-      "sourceType": "video",
-      "imported": [],
-      "skipped": [],
-      "truncated": false,
-      "limit": 50
-    }
-    ```
-    (`sourceType` é `"video"` ou `"playlist"`.)
-  - **Vídeo único inválido/rejeitado (`400 Bad Request`)**:
-    - Não encontrado/privado: `{ "error": "Vídeo não encontrado, privado ou removido." }`
-    - `embeddable === false`: `{ "error": "Este vídeo tem incorporação desativada pelo criador e não pode ser exibido na TutoTV." }`
-    - Ao vivo / `PT0S`: `{ "error": "Vídeos ao vivo ou sem duração definida não são suportados na grade." }`
-  - **Playlist não encontrada/privada (`400 Bad Request`)**:
-    - `{ "error": "Playlist não encontrada ou privada." }`
-  - **Playlist sem nenhum vídeo importável (`400 Bad Request`)**:
-    - `{ "error": "Nenhum vídeo da playlist pôde ser importado.", "skipped": [ ... ] }`
-  - **`YOUTUBE_API_KEY` ausente (`503 Service Unavailable`)**:
-    - `{ "error": "Chave da API do YouTube (YOUTUBE_API_KEY) não configurada no servidor." }`
-  - **Falha de rede, cota ou erro inesperado da API do YouTube (`502 Bad Gateway`)**:
-    - `{ "error": "Não foi possível consultar o YouTube no momento. Tente novamente em instantes." }`
-- **Testabilidade**: `buildApp(options)` aceita cliente/fetcher do YouTube injetável opcionalmente para que testes automatizados rodem sem rede nem cota real.
-
-### `PUT /api/schedule/reorder`
-Atualiza a ordem completa da grade de forma atômica em transação SQLite (`position` renumerada para `0..N-1`).
-- **Request body (JSON)**:
-  ```json
-  {
-    "ids": [3, 1, 2]
-  }
-  ```
-- **Validação**:
-  - `ids` deve ser um array de inteiros positivos sem duplicados e conter **exatamente** todos os IDs existentes atualmente na grade.
-  - Violação → `400 Bad Request` `{ "error": "A lista de IDs deve conter todos os itens atuais da grade sem repetições." }`.
-- **Sucesso**: `200 OK` com `ScheduleResponse` na nova ordem.
-
-### `DELETE /api/schedule/:id`
-Remove o item informado e recompacta `position` (`0..N-1`) atomicamente em transação SQLite.
-- **Validação**:
-  - `:id` deve ser inteiro positivo; caso contrário `400 Bad Request` `{ "error": "ID do item inválido." }`.
-  - Item inexistente → `404 Not Found` `{ "error": "Item não encontrado na grade." }`.
-- **Sucesso**: `200 OK` com `ScheduleResponse` atualizado.
+- **Erro inesperado no banco (`500 Internal Server Error`)**: `{ "error": "Internal Server Error" }` (sem vazar stack trace ou detalhes SQLite).
+- **Testabilidade**: `AppOptions` em `server/src/app.ts` aceita `now?: () => number` (default `Date.now`).
 
 ## Front-end e PWA (`web/`)
-- Stack: React + Vite + Tailwind CSS v4 (`@tailwindcss/vite`) + TypeScript + Vitest + Testing Library (`jsdom`).
 - **Sem novas dependências** em `web/package.json`.
-- PWA mínimo e tela inicial de `/health` mantidos da Run 0.
-- **Roteamento leve via History API**:
-  - Respeita `import.meta.env.BASE_URL` ao montar `href`, comparar `window.location.pathname` e chamar `window.history.pushState`, escutando `popstate`.
-  - Rotas:
-    - `/` → **Ao vivo** (mantém a tela inicial atual com `SignalStatus` + `ChannelGrid`).
-    - `/grade` → **Grade** (página de gestão da grade).
-    - Rota desconhecida → exibe fallback amigável com link para `/` ou redireciona para `/`.
-- **Navegação principal** (no `<header>`):
-  - `<nav aria-label="Navegação principal">` com dois links `<a>` reais (`Ao vivo` e `Grade`), `aria-current="page"` no destino ativo, alvos >= 44px de altura.
-- **Página `/grade` (mobile-first, pt-BR, estética TV anos 90)**:
-  - **Formulário de importação**:
-    - Campo com `<label>` explícito (`"Link do vídeo ou playlist do YouTube"`), texto de apoio informando vídeo único ou `/playlist?list=...` (limite de 50 vídeos) e botão `"Importar"` com estado de carregamento (`"Importando…"`).
-    - Em erro: exibe `role="alert"` com a mensagem da API **sem apagar** o link digitado.
-    - Em sucesso: limpa o campo, atualiza a lista e exibe feedback (`role="status"`) com total importado, aviso de truncamento quando `truncated === true` e lista resumida de `skipped` se houver.
-  - **Lista da grade (4 estados)**:
-    1. **Carregando**: `role="status"` / `aria-live="polite"` durante `GET /api/schedule`.
-    2. **Vazio**: mensagem clara orientando a importar o primeiro vídeo/playlist.
-    3. **Erro**: `role="alert"` + botão `"Tentar novamente"` que refaz `GET /api/schedule`.
-    4. **Sucesso**: resumo com quantidade de vídeos e duração total formatada + `<ol>` com cada item exibindo posição (`#1`, `#2`, ...), thumbnail (`alt` descritivo, proporção 16:9), título completo, duração formatada (`MM:SS` ou `H:MM:SS`) e botões acessíveis (>= 44px) **Subir**, **Descer** e **Remover**.
-  - **Reordenação**: Subir desabilitado no 1º item, Descer desabilitado no último; envia `PUT /api/schedule/reorder` com todos os IDs na nova ordem e atualiza com a resposta do servidor.
-  - **Remoção**: imediata ao clicar (sem `window.confirm`), com estado de carregamento no botão, feedback visual de conclusão (`role="status"`) e erro em `role="alert"` preservando a lista se falhar.
-- **Cliente HTTP (`web/src/services/schedule.ts`)**: usa `import.meta.env.VITE_API_BASE_URL ?? ""` consumindo exatamente os endpoints de `/api/schedule` (sem dados fake em produção; mocks apenas nos testes).
+- **PWA (`web/public/manifest.webmanifest`, `web/public/icon.svg`, `web/index.html`)**: mantido intacto nesta Run 2.
+- **Roteamento leve via History API**: respeita `import.meta.env.BASE_URL` (`/` e `/grade`, + fallback para rota desconhecida).
+- **Página `/grade` (preservada intacta da Run 1)**:
+  - Mantém `<header>` com logo `TutoTV`, `<MainNav>` (`Ao vivo` `/` e `Grade` `/grade`) e `<SchedulePage />` sem nenhuma alteração funcional.
+- **Tela da criança (`/`, novo na Run 2)**:
+  - **Não exibe** `<MainNav>`, botão de "Pais", link para `/grade` nem dica do gesto oculto.
+  - **Cliente HTTP (`web/src/services/nowPlaying.ts`)**:
+    - Chama `GET /api/now-playing` (base `import.meta.env.VITE_API_BASE_URL ?? ""`).
+    - Calcula `clockOffsetMs = serverTimeMs - Date.now()`.
+    - Salva cache offline em `localStorage` (`tutotv:last-schedule:v1`) contendo `{ items, totalDurationSeconds, clockOffsetMs, savedAtMs }`.
+    - Em falha de rede/API: se houver cache válido com itens no `localStorage`, retorna o cache offline para manter a TV funcionando; sem cache, lança erro.
+  - **4 estados**:
+    1. **Carregando**: `role="status"` (`"Sintonizando o sinal…"`).
+    2. **Erro (sem cache)**: `role="alert"` + botão `"Tentar novamente"` que refaz `GET /api/now-playing`.
+    3. **Vazio** (`items.length === 0` ou todos os vídeos excluídos localmente por erro): exibe `"Sem programação agora"`.
+    4. **Standby → Player**:
+       - **Standby** (tela cheia `min-h-screen`, estética TutoTV anos 90, mobile-first em 360px e desktop): pílula `"Agora: <título>"` atualizada pelo relógio linear + único botão grande `"Ligar TV"`.
+       - Pré-carrega a YouTube IFrame Player API (`https://www.youtube.com/iframe_api`, loader injetável em `web/src/lib/youtubePlayer.ts` para testes sem rede) e monta o `YT.Player` cedo (sem vídeo) para, no clique de `"Ligar TV"`, chamar `loadVideoById({ videoId, startSeconds })` **sincronamente dentro do gesto**, além de chamar `document.documentElement.requestFullscreen?.({ navigationUI: "hide" })` e `screen.orientation?.lock?.("landscape")` com `.catch(() => {})` silencioso.
+       - **Player fullscreen**: ocupa `100vw × 100vh` (`fixed inset-0 h-dvh w-screen bg-black overflow-hidden`), iframe com `pointer-events: none` e parâmetros `controls: 0, disablekb: 1, fs: 0, modestbranding: 1, rel: 0, playsinline: 1, iv_load_policy: 3, cc_load_policy: 0, origin: window.location.origin`.
+       - **Touch-shield**: camada transparente cobrindo 100% do player (`inset-0 z-10`) absorvendo toques/cliques para impedir pausa ou clique em sugestões.
+       - **Cortina preta no `ENDED` (estado `0`)**: camada preta cobrindo o player para ocultar cards de fim de vídeo do YouTube até o ciclo de 1 s detectar a virada para o próximo vídeo (sem fazer seek em loop no fim do vídeo atual).
+       - **OSD translúcido (`PlayerOsd`)**: canto superior esquerdo (`pointer-events-none`), bolinha colorida + `"Ao vivo"` + título do vídeo atual; aparece ao ligar a TV e a cada troca de vídeo, sumindo após **3,5 s**.
+       - **Ciclo de 1 s + `visibilitychange` + Wake Lock**:
+         - A cada 1 s calcula o alvo atual (`computeLinearTarget(items, Date.now() + clockOffsetMs, excludedIds)`):
+           - vídeo diferente → `loadVideoById({ videoId, startSeconds })`, remove cortina preta e exibe OSD por 3,5 s;
+           - mesmo vídeo, fora da cortina de `ENDED` e `|player.getCurrentTime() - offsetSeconds| > 5` → `seekTo(offsetSeconds, true)`;
+           - player pausado (`PAUSED = 2`) → `playVideo()`.
+         - Em `visibilitychange` para `"visible"`: revalida `GET /api/now-playing` (mantendo estado atual se offline), ressincroniza imediatamente o player e solicita Wake Lock novamente.
+         - **Wake Lock**: `navigator.wakeLock?.request("screen")` com `try/catch` silencioso ao ligar a TV; liberado ao sair/desmontar.
+       - **`onError` do `YT.Player`** (códigos `100`, `101`, `150`, `2`, `5`): exclui o `youtubeId` localmente na sessão e ressincroniza imediatamente para o próximo vídeo elegível (se não restar nenhum, exibe `"Sem programação agora"`).
+  - **Acesso oculto dos pais (`HiddenParentHotspot`)** — ativo em todos os estados de `/`:
+    - Área invisível fixa no canto superior esquerdo (`64px × 64px`, `z-30`, acima do touch-shield).
+    - Primeiros **1,5 s** segurando (`pointerdown`): nenhum indicador visual.
+    - De **1,5 s a 3,0 s** segurando: anel de progresso discreto preenchendo até completar 3,0 s.
+    - Soltar/cancelar (`pointerup`, `pointercancel`, `pointerleave`) antes de **3,0 s**: cancela e esconde o anel sem navegar.
+    - Completar **3,0 s**: sai do fullscreen (`document.exitFullscreen?.().catch(() => {})`), libera Wake Lock e navega para `/grade`.
 
 ## Container (`Dockerfile` multi-stage na raiz)
-- Mantém o build multi-stage da Run 0 (`web-builder`, `server-builder`, `runtime`) e adiciona no estágio `runtime`:
-  `COPY --from=server-builder /app/server/migrations ./server/migrations`
-  para disponibilizar as migrations SQL em `/app/server/migrations`.
+- Mantido integralmente da Run 1 (`node:22-slim`, `web-builder`, `server-builder`, `runtime` copiando `server/migrations` e `web/dist`).
