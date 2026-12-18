@@ -1,4 +1,5 @@
-export type Route = "/" | "/grade" | "unknown";
+export type AppPath = "/" | "/admin";
+export type Route = AppPath | "/grade" | "unknown";
 
 function normalizeBase(base: string): string {
   let b = base.startsWith("/") ? base : `/${base}`;
@@ -7,7 +8,7 @@ function normalizeBase(base: string): string {
 }
 
 /** Monta o href real de uma rota interna respeitando o BASE_URL. */
-export function toHref(path: "/" | "/grade", base: string = import.meta.env.BASE_URL): string {
+export function toHref(path: AppPath | "/grade", base: string = import.meta.env.BASE_URL): string {
   const b = normalizeBase(base);
   return path === "/" ? b : `${b}${path.slice(1)}`;
 }
@@ -21,7 +22,6 @@ export function resolveRoute(pathname: string, base: string = import.meta.env.BA
   else if (pathname.startsWith(b)) rest = `/${pathname.slice(b.length)}`;
   else return "unknown";
   if (rest.length > 1 && rest.endsWith("/")) rest = rest.slice(0, -1);
-  if (rest === "/") return "/";
-  if (rest === "/grade") return "/grade";
+  if (rest === "/" || rest === "/admin" || rest === "/grade") return rest;
   return "unknown";
 }

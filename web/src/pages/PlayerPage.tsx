@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChannelPicker } from "../components/ChannelPicker";
 import { HiddenParentHotspot } from "../components/HiddenParentHotspot";
+import { PinModal } from "../components/PinModal";
 import { PlayerOsd } from "../components/PlayerOsd";
-import { useNowPlaying } from "../hooks/useNowPlaying";
-import { computeLinearTarget } from "../lib/linear";
+import { SleepScreen } from "../components/SleepScreen";
+import {
+  availableChannels,
+  resolvePlayback,
+  scheduledModeAt,
+  type ChannelChoice,
+} from "../lib/linear";
+import type { NowPlayingStatus } from "../lib/types";
+import { useRealtime } from "../lib/useRealtime";
 import {
   buildPlayerVars,
   loadYouTubeApi,
@@ -14,9 +23,12 @@ import {
 const OSD_MS = 3500;
 const DRIFT_SECONDS = 5;
 const CURTAIN_AFTER_PLAYING_MS = 1000;
+const STATUS_MS = 5000;
+const LIVE_QUARANTINE_MS = 10 * 60 * 1000;
+const REPORTED_ERRORS = [100, 101, 150];
 
 interface Props {
-  onOpenGrade: () => void;
+  onOpenAdmin: () => void;
 }
 
 interface WakeLockLike {
@@ -25,50 +37,75 @@ interface WakeLockLike {
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-5 px-4 py-8 text-center">
+    <main className="fixed inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-[var(--color-tv-night)] px-4 py-8 text-center">
       <h1 className="tv-logo">TutoTV</h1>
       {children}
     </main>
   );
 }
 
-export function PlayerPage({ onOpenGrade }: Props) {
-  const { state, retry, revalidate } = useNowPlaying();
+const PILL_LABEL = { day: "Dia", night: "Noite", live: "Ao vivo" } as const;
+
+export function PlayerPage({ onOpenAdmin }: Props) {
+  const rt = useRealtime({ role: "player" });
+  const { state, videos, clockOffsetMs, status, send } = rt;
+
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
+  const [quarantine, setQuarantine] = useState<Record<string, number>>({});
+  const [choice, setChoice] = useState<ChannelChoice>("auto");
   const [on, setOn] = useState(false);
   const [ended, setEnded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [osdTitle, setOsdTitle] = useState<string | null>(null);
+  const [osd, setOsd] = useState<{ title: string; channel: "day" | "night" | "live" } | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
   const [, setTick] = useState(0);
 
-  const data = state.status === "success" ? state.data : null;
-  const items = data?.items;
-  const clockOffsetMs = data?.clockOffsetMs ?? 0;
-  const target = data ? computeLinearTarget(data.items, Date.now() + clockOffsetMs, excluded) : null;
-  const playable = target !== null;
+  const input = state
+    ? { state, videos, realNowMs: Date.now(), serverOffsetMs: clockOffsetMs, choice, excluded, localQuarantine: quarantine }
+    : null;
+  const pb = input ? resolvePlayback(input) : null;
+  const target = pb?.target ?? null;
+  const sleeping = pb?.effectiveMode === "sleep";
+  const anyPlayable = videos.some((v) => v.enabled && v.embeddable && (v.isLive || v.durationSeconds > 0));
+  const mountPlayer = status === "ready" && anyPlayable;
+  const available = state && pb ? availableChannels(state, videos, pb.effectiveNowMs) : [];
 
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<YTPlayerLike | null>(null);
   const readyRef = useRef(false);
   const slotRef = useRef<string | null>(null);
   const currentIdRef = useRef<string | null>(null);
+  const currentChannelRef = useRef<"day" | "night" | "live">("day");
   const onRef = useRef(false);
+  const sleepingRef = useRef(false);
   const endedRef = useRef(false);
   const osdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const curtainTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadingRef = useRef(false);
   const wakeLockRef = useRef<WakeLockLike | null>(null);
-  const itemsRef = useRef(items);
-  const offsetRef = useRef(clockOffsetMs);
+  const inputRef = useRef(input);
+  const quarantineRef = useRef(quarantine);
   const excludedRef = useRef(excluded);
-  itemsRef.current = items;
-  offsetRef.current = clockOffsetMs;
+  const sendRef = useRef(send);
+  inputRef.current = input;
+  quarantineRef.current = quarantine;
   excludedRef.current = excluded;
+  sendRef.current = send;
 
-  const showOsd = useCallback((title: string) => {
-    setOsdTitle(title);
+  // Comandos manuais dos pais prevalecem e atualizam a seleção local.
+  const modeKey = state ? `${state.mode}:${state.modeUntil}` : null;
+  const prevModeKey = useRef(modeKey);
+  useEffect(() => {
+    if (prevModeKey.current !== modeKey) {
+      prevModeKey.current = modeKey;
+      setChoice("auto");
+    }
+  }, [modeKey]);
+
+  const showOsd = useCallback((title: string, channel: "day" | "night" | "live") => {
+    setOsd({ title, channel });
     if (osdTimer.current) clearTimeout(osdTimer.current);
-    osdTimer.current = setTimeout(() => setOsdTitle(null), OSD_MS);
+    osdTimer.current = setTimeout(() => setOsd(null), OSD_MS);
   }, []);
 
   const clearCurtainTimer = useCallback(() => {
@@ -97,30 +134,89 @@ export function PlayerPage({ onOpenGrade }: Props) {
     }
   }, [releaseWakeLock]);
 
-  /** Alinha o player ao relógio linear. */
+  const applyMute = useCallback(() => {
+    const player = playerRef.current;
+    const s = inputRef.current?.state;
+    if (!player || !readyRef.current || !s) return;
+    try {
+      if (s.muted) player.mute();
+      else player.unMute();
+    } catch {
+      /* player ainda não pronto */
+    }
+  }, []);
+
+  const sendStatus = useCallback(() => {
+    const cur = inputRef.current;
+    let now: NowPlayingStatus | null = null;
+    if (cur && onRef.current && !sleepingRef.current) {
+      const pbNow = resolvePlayback({ ...cur, realNowMs: Date.now(), excluded: excludedRef.current, localQuarantine: quarantineRef.current });
+      const t = pbNow.target;
+      if (t && pbNow.channel) {
+        now = {
+          youtubeId: t.item.youtubeId,
+          title: t.item.title,
+          channelTitle: t.item.channelTitle,
+          thumbnailUrl: t.item.thumbnailUrl,
+          grid: pbNow.channel,
+          isLive: t.item.isLive || pbNow.channel === "live",
+          offsetSeconds: pbNow.channel === "live" ? 0 : t.offsetSeconds,
+          durationSeconds: t.item.durationSeconds,
+          updatedAtMs: Date.now() + cur.serverOffsetMs,
+        };
+      }
+    }
+    sendRef.current({ type: "status", now });
+  }, []);
+
+  /** Alinha o player ao relógio linear (live sem seekTo). */
   const sync = useCallback(() => {
     const player = playerRef.current;
-    if (!onRef.current || !player || !readyRef.current || !itemsRef.current) return;
-    const nowMs = Date.now() + offsetRef.current;
-    const t = computeLinearTarget(itemsRef.current, nowMs, excludedRef.current);
-    if (!t) return;
-    const slot = `${t.index}:${t.item.youtubeId}:${Math.floor(nowMs / 1000) - t.offsetSeconds}`;
+    const cur = inputRef.current;
+    if (!onRef.current || !player || !readyRef.current || !cur) return;
+    const pbNow = resolvePlayback({ ...cur, realNowMs: Date.now(), excluded: excludedRef.current, localQuarantine: quarantineRef.current });
     try {
+      if (pbNow.effectiveMode === "sleep") {
+        if (!sleepingRef.current) {
+          sleepingRef.current = true;
+          slotRef.current = null;
+          player.pauseVideo();
+          releaseWakeLock();
+          clearCurtainTimer();
+          sendStatus();
+        }
+        return;
+      }
+      if (sleepingRef.current) {
+        sleepingRef.current = false;
+        void requestWakeLock();
+      }
+      const t = pbNow.target;
+      if (!t || !pbNow.channel) return;
+      const isLive = pbNow.channel === "live";
+      const epochSec = Math.floor(pbNow.effectiveNowMs / 1000) + cur.state.clockOffsetSec;
+      const slot = isLive
+        ? `live:${t.item.youtubeId}`
+        : `${pbNow.channel}:${t.item.youtubeId}:${epochSec - t.offsetSeconds}`;
       if (slot !== slotRef.current) {
         slotRef.current = slot;
         currentIdRef.current = t.item.youtubeId;
-        player.loadVideoById({ videoId: t.item.youtubeId, startSeconds: t.offsetSeconds });
+        currentChannelRef.current = pbNow.channel;
+        player.loadVideoById({ videoId: t.item.youtubeId, startSeconds: isLive ? 0 : t.offsetSeconds });
+        applyMute();
         clearCurtainTimer();
         loadingRef.current = true;
         setLoading(true);
         endedRef.current = false;
         setEnded(false);
-        showOsd(t.item.title);
+        showOsd(t.item.title, pbNow.channel);
+        sendStatus();
         return;
       }
       const playerState = player.getPlayerState();
-      // Só corrige drift com o vídeo tocando: em UNSTARTED/BUFFERING getCurrentTime() retorna 0.
+      // Só corrige drift com o vídeo gravado tocando; live nunca recebe seekTo.
       if (
+        !isLive &&
         !endedRef.current &&
         playerState === YT_STATE.PLAYING &&
         Math.abs(player.getCurrentTime() - t.offsetSeconds) > DRIFT_SECONDS
@@ -131,11 +227,11 @@ export function PlayerPage({ onOpenGrade }: Props) {
     } catch {
       /* player ainda não pronto: tenta no próximo ciclo */
     }
-  }, [showOsd, clearCurtainTimer]);
+  }, [showOsd, clearCurtainTimer, releaseWakeLock, requestWakeLock, applyMute, sendStatus]);
 
   // Pré-monta o YT.Player (sem vídeo) assim que há o que tocar.
   useEffect(() => {
-    if (!playable) return;
+    if (!mountPlayer) return;
     const host = containerRef.current;
     if (!host) return;
     let cancelled = false;
@@ -153,15 +249,18 @@ export function PlayerPage({ onOpenGrade }: Props) {
             onReady: () => {
               if (cancelled) return;
               readyRef.current = true;
+              applyMute();
               sync();
             },
             onStateChange: (e) => {
-              if (e.data === YT_STATE.ENDED && onRef.current) {
+              if (e.data === YT_STATE.ENDED && onRef.current && !sleepingRef.current) {
                 endedRef.current = true;
                 setEnded(true);
                 clearCurtainTimer();
                 loadingRef.current = false;
                 setLoading(false);
+                const id = currentIdRef.current;
+                if (id) sendRef.current({ type: "ended", youtubeId: id });
               } else if (e.data === YT_STATE.PLAYING && loadingRef.current && !curtainTimer.current) {
                 curtainTimer.current = setTimeout(() => {
                   curtainTimer.current = null;
@@ -171,12 +270,23 @@ export function PlayerPage({ onOpenGrade }: Props) {
               }
             },
             onError: (e) => {
-              if (!YT_SKIP_ERRORS.includes(e.data)) return;
               const id = currentIdRef.current;
               if (!id) return;
-              const next = new Set(excludedRef.current).add(id);
-              excludedRef.current = next;
-              setExcluded(next);
+              if (REPORTED_ERRORS.includes(e.data)) {
+                sendRef.current({ type: "embedError", youtubeId: id, code: e.data });
+              }
+              if (!YT_SKIP_ERRORS.includes(e.data)) return;
+              if (currentChannelRef.current === "live") {
+                const until = Date.now() + (inputRef.current?.serverOffsetMs ?? 0) + (inputRef.current?.state.simulatedOffsetMs ?? 0) + LIVE_QUARANTINE_MS;
+                const next = { ...quarantineRef.current, [id]: until };
+                quarantineRef.current = next;
+                setQuarantine(next);
+              } else {
+                const next = new Set(excludedRef.current).add(id);
+                excludedRef.current = next;
+                setExcluded(next);
+              }
+              slotRef.current = null;
               sync();
             },
           },
@@ -198,33 +308,46 @@ export function PlayerPage({ onOpenGrade }: Props) {
       }
       mount.remove();
     };
-  }, [playable, sync, clearCurtainTimer]);
+  }, [mountPlayer, sync, clearCurtainTimer, applyMute]);
 
   // Ciclo de 1 s: atualiza a pílula e ressincroniza o player.
   useEffect(() => {
-    if (!data) return;
+    if (!state) return;
     const id = setInterval(() => {
       setTick((n) => n + 1);
       sync();
     }, 1000);
     return () => clearInterval(id);
-  }, [data, sync]);
+  }, [!!state, sync]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Dados novos (revalidação) ou exclusões: ressincroniza na hora.
+  // Estado novo, exclusões ou escolha de canal: ressincroniza na hora.
   useEffect(() => {
     sync();
-  }, [data, excluded, sync]);
+  }, [state, videos, excluded, quarantine, choice, sync]);
+
+  useEffect(() => {
+    applyMute();
+  }, [state?.muted, applyMute]);
+
+  // Status do player a cada 5 s e ao (re)conectar o WebSocket.
+  useEffect(() => {
+    if (status !== "ready") return;
+    const id = setInterval(sendStatus, STATUS_MS);
+    return () => clearInterval(id);
+  }, [status, sendStatus]);
+  useEffect(() => {
+    if (rt.connected) sendStatus();
+  }, [rt.connected, sendStatus]);
 
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
-      void revalidate();
       sync();
-      if (onRef.current) void requestWakeLock();
+      if (onRef.current && !sleepingRef.current) void requestWakeLock();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [revalidate, sync, requestWakeLock]);
+  }, [sync, requestWakeLock]);
 
   useEffect(
     () => () => {
@@ -256,8 +379,18 @@ export function PlayerPage({ onOpenGrade }: Props) {
     setOn(true);
   };
 
+  const leaveToAdmin = () => {
+    try {
+      void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
+    } catch {
+      /* sem fullscreen */
+    }
+    setPinOpen(false);
+    onOpenAdmin();
+  };
+
   let content: ReactNode;
-  if (state.status === "loading") {
+  if (status === "loading") {
     content = (
       <Shell>
         <p role="status" className="tv-heading">
@@ -265,57 +398,94 @@ export function PlayerPage({ onOpenGrade }: Props) {
         </p>
       </Shell>
     );
-  } else if (state.status === "error") {
+  } else if (status === "error" || !state || !pb) {
     content = (
       <Shell>
         <section className="tv-panel tv-panel-error max-w-md">
           <p role="alert" className="text-lg font-bold">
-            Sem sinal. {state.message}
+            Sem sinal. {rt.error}
           </p>
-          <button type="button" className="tv-button mt-4 min-h-12" onClick={retry}>
+          <button type="button" className="tv-button mt-4 min-h-12" onClick={rt.retry}>
             Tentar novamente
           </button>
         </section>
       </Shell>
     );
-  } else if (!target) {
-    content = (
-      <Shell>
-        <section className="tv-panel max-w-md">
-          <h2 className="tv-heading">Sem programação agora</h2>
-        </section>
-      </Shell>
-    );
   } else {
+    const channel = pb.channel;
+    const theme =
+      channel === "night" || (channel !== "day" && scheduledModeAt(pb.effectiveNowMs, state, state.timezone) === "night")
+        ? "night"
+        : "day";
+    let overlay: ReactNode = null;
+    if (sleeping) {
+      overlay = <SleepScreen childName={state.childName} />;
+    } else if (!target || !channel) {
+      overlay = (
+        <Shell>
+          <section className="tv-panel max-w-md">
+            <h2 className="tv-heading">Sem programação agora</h2>
+          </section>
+          {!on && available.length > 0 && (
+            <ChannelPicker value={choice} available={available} onChange={setChoice} variant="standby" />
+          )}
+        </Shell>
+      );
+    } else if (!on) {
+      const night = theme === "night";
+      overlay = (
+        <main
+          data-testid="standby"
+          data-theme={theme}
+          className={`fixed inset-0 z-20 flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-8 text-center ${
+            night ? "bg-[#1f1530] text-[#ffe8c7]" : "bg-[#fff3d6] text-[#3b2a14]"
+          }`}
+        >
+          <h1 className="tv-logo">TutoTV</h1>
+          <p className="max-w-full rounded-full border-4 border-[var(--color-tv-cyan)] bg-[var(--color-tv-panel)] px-5 py-2 text-lg font-bold text-[var(--color-tv-cream)]">
+            <span className="line-clamp-2 break-words">
+              {PILL_LABEL[channel]} · Agora: {target.item.title}
+            </span>
+          </p>
+          <ChannelPicker value={choice} available={available} onChange={setChoice} variant="standby" />
+          <button type="button" className="tv-power" onClick={turnOn}>
+            Ligar TV
+          </button>
+        </main>
+      );
+    }
     content = (
       <>
-        <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-black">
-          <div ref={containerRef} className="tv-player absolute inset-0" />
-          {on && loading && !ended && <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />}
-          {on && ended && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
-          {on && (
-            <div
-              data-testid="touch-shield"
-              aria-hidden="true"
-              className="absolute inset-0 z-10"
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={(e) => e.preventDefault()}
-              onContextMenu={(e) => e.preventDefault()}
-            />
-          )}
-          {on && osdTitle && <PlayerOsd title={osdTitle} />}
-        </div>
-        {!on && (
-          <main className="fixed inset-0 z-20 flex min-h-screen flex-col items-center justify-center gap-6 bg-[var(--color-tv-night)] px-4 py-8 text-center">
-            <h1 className="tv-logo">TutoTV</h1>
-            <p className="max-w-full rounded-full border-4 border-[var(--color-tv-cyan)] bg-[var(--color-tv-panel)] px-5 py-2 text-lg font-bold">
-              <span className="line-clamp-2 break-words">Agora: {target.item.title}</span>
-            </p>
-            <button type="button" className="tv-power" onClick={turnOn}>
-              Ligar TV
-            </button>
-          </main>
+        {mountPlayer && (
+          <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-black">
+            <div ref={containerRef} className="tv-player absolute inset-0" />
+            {on && loading && !ended && !sleeping && (
+              <div data-testid="loading-curtain" className="absolute inset-0 z-[5] bg-black" />
+            )}
+            {on && ended && !sleeping && <div data-testid="ended-curtain" className="absolute inset-0 z-[5] bg-black" />}
+            {on && (
+              <div
+                data-testid="touch-shield"
+                aria-hidden="true"
+                className="absolute inset-0 z-10"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={(e) => e.preventDefault()}
+                onContextMenu={(e) => e.preventDefault()}
+              />
+            )}
+            {on && !sleeping && osd && <PlayerOsd title={osd.title} channel={osd.channel} />}
+            {on && !sleeping && (
+              <ChannelPicker
+                value={choice}
+                available={available}
+                onChange={setChoice}
+                variant="player"
+                className="absolute bottom-3 right-3 z-20"
+              />
+            )}
+          </div>
         )}
+        {overlay}
       </>
     );
   }
@@ -323,7 +493,9 @@ export function PlayerPage({ onOpenGrade }: Props) {
   return (
     <>
       {content}
-      <HiddenParentHotspot onUnlock={onOpenGrade} />
+      <HiddenParentHotspot onUnlock={() => setPinOpen(true)} />
+      {pinOpen && <PinModal onClose={() => setPinOpen(false)} onSuccess={leaveToAdmin} />}
     </>
   );
 }
+

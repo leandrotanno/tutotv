@@ -3,6 +3,9 @@ export interface YTPlayerLike {
   loadVideoById(opts: { videoId: string; startSeconds: number }): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   playVideo(): void;
+  pauseVideo(): void;
+  mute(): void;
+  unMute(): void;
   getCurrentTime(): number;
   getPlayerState(): number;
   destroy(): void;

@@ -8,6 +8,20 @@
   --color-tv-cyan: #35c4ff;
   --color-tv-green: #2ee6a6;
   --color-tv-cream: #f4efe6;
+  --color-ctp-base: #1e1e2e;
+  --color-ctp-mantle: #181825;
+  --color-ctp-crust: #11111b;
+  --color-ctp-surface0: #313244;
+  --color-ctp-surface1: #45475a;
+  --color-ctp-overlay0: #6c7086;
+  --color-ctp-subtext0: #a6adc8;
+  --color-ctp-text: #cdd6f4;
+  --color-ctp-mauve: #cba6f7;
+  --color-ctp-green: #a6e3a1;
+  --color-ctp-yellow: #f9e2af;
+  --color-ctp-peach: #fab387;
+  --color-ctp-red: #f38ba8;
+  --color-ctp-blue: #89b4fa;
   --font-tv: "Trebuchet MS", "Arial Black", Verdana, sans-serif;
   --font-mono-tv: "Courier New", ui-monospace, monospace;
 }
@@ -138,3 +152,15 @@ body {
 }
 .tv-power:hover { background: #ff6a8e; }
 .tv-power:focus-visible { outline: 4px solid var(--color-tv-cyan); outline-offset: 4px; }
+
+/* Tela de Dormir */
+.sleep-moon { animation: moon-breathe 6s ease-in-out infinite; }
+@keyframes moon-breathe { 0%, 100% { transform: scale(0.94); opacity: 0.85; } 50% { transform: scale(1.06); opacity: 1; } }
+.sleep-star { animation: star-twinkle 3s ease-in-out infinite; }
+@keyframes star-twinkle { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sleep-moon, .sleep-star { animation: none; } }
+
+/* Teclado de PIN */
+.pin-key { border: 0; background: var(--color-ctp-surface0, #313244); color: var(--color-ctp-text, #cdd6f4); cursor: pointer; }
+.pin-key:hover:not(:disabled) { background: var(--color-ctp-surface1, #45475a); }
+.pin-key:focus-visible { outline: 3px solid var(--color-ctp-mauve, #cba6f7); outline-offset: 2px; }

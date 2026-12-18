@@ -4,20 +4,20 @@ import { resolveRoute, toHref } from "./routes";
 describe("rotas com BASE_URL", () => {
   it("monta hrefs na raiz e em subpath", () => {
     expect(toHref("/", "/")).toBe("/");
-    expect(toHref("/grade", "/")).toBe("/grade");
+    expect(toHref("/admin", "/")).toBe("/admin");
     expect(toHref("/", "/tv/")).toBe("/tv/");
-    expect(toHref("/grade", "/tv/")).toBe("/tv/grade");
-    expect(toHref("/grade", "/tv")).toBe("/tv/grade");
+    expect(toHref("/admin", "/tv/")).toBe("/tv/admin");
+    expect(toHref("/admin", "/tv")).toBe("/tv/admin");
   });
   it("resolve rotas removendo o base", () => {
     expect(resolveRoute("/", "/")).toBe("/");
+    expect(resolveRoute("/admin", "/")).toBe("/admin");
+    expect(resolveRoute("/admin/", "/")).toBe("/admin");
     expect(resolveRoute("/grade", "/")).toBe("/grade");
-    expect(resolveRoute("/grade/", "/")).toBe("/grade");
     expect(resolveRoute("/tv", "/tv/")).toBe("/");
-    expect(resolveRoute("/tv/", "/tv/")).toBe("/");
+    expect(resolveRoute("/tv/admin", "/tv/")).toBe("/admin");
     expect(resolveRoute("/tv/grade", "/tv/")).toBe("/grade");
-    expect(resolveRoute("/grade", "/tv/")).toBe("unknown");
-    expect(resolveRoute("/tv/outra", "/tv/")).toBe("unknown");
+    expect(resolveRoute("/admin", "/tv/")).toBe("unknown");
     expect(resolveRoute("/outra", "/")).toBe("unknown");
   });
 });
