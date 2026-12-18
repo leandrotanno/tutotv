@@ -1,57 +1,80 @@
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
+import { setYouTubeApiLoader } from "./lib/youtubePlayer";
 
-const ok = () =>
-  new Response(JSON.stringify({ status: "ok", database: "ok" }), { status: 200 });
+const item = {
+  id: 1, youtubeId: "yt1", title: "Desenho 1", durationSeconds: 100, thumbnailUrl: "https://i.ytimg.com/vi/yt1/hqdefault.jpg", position: 0,
+  createdAt: "", updatedAt: "",
+};
+const nowPlaying = (items: unknown[]) =>
+  new Response(
+    JSON.stringify({ serverTimeMs: Date.now(), totalDurationSeconds: items.length ? 100 : 0, items, nowPlaying: null }),
+    { status: 200 },
+  );
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  localStorage.clear();
+  window.history.pushState({}, "", "/");
+  setYouTubeApiLoader(() => new Promise(() => {}));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  setYouTubeApiLoader();
+  window.history.pushState({}, "", "/");
+});
 
-describe("App (tela inicial)", () => {
-  it("mostra indicador de sintonização enquanto /health está pendente", () => {
+describe("App em /", () => {
+  it("carregando: role=status e sem MainNav", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<App />);
-    const status = screen.getByRole("status");
-    expect(status).toHaveTextContent(/sintonizando/i);
-    expect(screen.queryByRole("button", { name: /tentar novamente/i })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Sintonizando o sinal…");
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 
-  it("mostra sinal no ar e estado vazio da grade em caso de sucesso", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok()));
+  it("vazio: 'Sem programação agora' sem link ou botão para Grade/Pais", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(nowPlaying([]))));
     render(<App />);
-    expect(await screen.findByText(/no ar/i)).toBeInTheDocument();
-    expect(screen.getByText(/ainda não há canais na grade/i)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText("Sem programação agora")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText(/pais|grade/i)).toBeNull();
   });
 
-  it.each([
-    ["falha de rede", () => vi.fn().mockRejectedValue(new TypeError("x"))],
-    ["status 503", () => vi.fn().mockResolvedValue(new Response("{}", { status: 503 }))],
-    [
-      "payload inválido",
-      () =>
-        vi.fn().mockResolvedValue(
-          new Response(JSON.stringify({ status: "error", database: "ok" }), { status: 200 }),
-        ),
-    ],
-  ])("mostra erro e botão Tentar novamente: %s", async (_n, make) => {
-    vi.stubGlobal("fetch", make());
+  it("erro sem cache: alerta e Tentar novamente refaz GET /api/now-playing", async () => {
+    const fn = vi.fn()
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockImplementation(() => Promise.resolve(nowPlaying([item])));
+    vi.stubGlobal("fetch", fn);
     render(<App />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/sem sinal/i);
-    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeEnabled();
-    expect(screen.queryByText(/ainda não há canais/i)).toBeNull();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("button", { name: "Ligar TV" })).toBeInTheDocument();
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn.mock.calls.every(([u]) => u === "/api/now-playing")).toBe(true);
   });
 
-  it("recupera do erro ao clicar em Tentar novamente", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("{}", { status: 503 }))
-      .mockResolvedValueOnce(ok());
-    vi.stubGlobal("fetch", fetchMock);
+  it("standby: pílula e único botão, sem link visível para /grade", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(nowPlaying([item]))));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
-    expect(await screen.findByText(/ainda não há canais na grade/i)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText("Agora: Desenho 1")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByRole("banner")).toBeNull();
+  });
+
+  it("segurar 3s no canto superior esquerdo navega para /grade com cabeçalho e MainNav", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(nowPlaying([item]))));
+    render(<App />);
+    await advance(0);
+    fireEvent.pointerDown(screen.getByTestId("hidden-parent-hotspot"));
+    await advance(3000);
+    expect(window.location.pathname).toBe("/grade");
+    expect(screen.getByRole("navigation", { name: "Navegação principal" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "TutoTV" })).toBeInTheDocument();
+    expect(screen.queryByTestId("hidden-parent-hotspot")).toBeNull();
   });
 });

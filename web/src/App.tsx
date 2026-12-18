@@ -1,11 +1,12 @@
 import { MainNav } from "./components/MainNav";
 import { useRoute } from "./hooks/useRoute";
 import { toHref } from "./lib/routes";
-import { LivePage } from "./pages/LivePage";
+import { PlayerPage } from "./pages/PlayerPage";
 import { SchedulePage } from "./pages/SchedulePage";
 
 export default function App() {
   const { route, navigate } = useRoute();
+  if (route === "/") return <PlayerPage onOpenGrade={() => navigate("/grade")} />;
   return (
     <div className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-4 py-8">
       <header>
@@ -14,7 +15,6 @@ export default function App() {
         <MainNav route={route} onNavigate={navigate} />
       </header>
       <main className="flex flex-col gap-6">
-        {route === "/" && <LivePage />}
         {route === "/grade" && <SchedulePage />}
         {route === "unknown" && (
           <section className="tv-panel">

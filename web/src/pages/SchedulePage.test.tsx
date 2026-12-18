@@ -39,36 +39,38 @@ afterEach(() => {
 });
 
 describe("navegação principal", () => {
-  it("marca a rota ativa e navega entre Ao vivo e Grade", async () => {
-    window.history.pushState({}, "", "/");
-    setup((u) => (u === "/health" ? json({ status: "ok", database: "ok" }) : json(sched([]))));
+  const nowPlayingEmpty = () =>
+    json({ serverTimeMs: Date.now(), totalDurationSeconds: 0, items: [], nowPlaying: null });
+  const route = (u: string) => (u === "/api/now-playing" ? nowPlayingEmpty() : json(sched([])));
+
+  it("em /grade marca a rota ativa; Ao vivo leva para / sem MainNav", async () => {
+    setup(route);
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Navegação principal" });
     const live = within(nav).getByRole("link", { name: "Ao vivo" });
     const grade = within(nav).getByRole("link", { name: "Grade" });
-    expect(live).toHaveAttribute("aria-current", "page");
-    expect(grade).not.toHaveAttribute("aria-current");
-    expect(grade).toHaveAttribute("href", "/grade");
-
-    await userEvent.click(grade);
-    expect(window.location.pathname).toBe("/grade");
     expect(grade).toHaveAttribute("aria-current", "page");
+    expect(live).not.toHaveAttribute("aria-current");
+    expect(live).toHaveAttribute("href", "/");
     expect(await screen.findByText(/a grade está vazia/i)).toBeInTheDocument();
 
     await userEvent.click(live);
     expect(window.location.pathname).toBe("/");
-    expect(await screen.findByText(/no ar/i)).toBeInTheDocument();
+    expect(await screen.findByText("Sem programação agora")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Grade" })).toBeNull();
   });
 
   it("reage ao popstate", async () => {
-    setup(() => json(sched([])));
+    setup(route);
     render(<App />);
     expect(await screen.findByText(/a grade está vazia/i)).toBeInTheDocument();
     window.history.pushState({}, "", "/");
     act(() => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(await screen.findByRole("link", { name: "Ao vivo" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("Sem programação agora")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 
   it("mostra fallback em rota desconhecida", () => {
