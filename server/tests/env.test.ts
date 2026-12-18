@@ -37,6 +37,17 @@ describe("loadEnv", () => {
     expect(empty.YOUTUBE_API_KEY).toBeUndefined();
   });
 
+  it("carrega variáveis ausentes mesmo com YOUTUBE_API_KEY já definida, sem sobrescrever", () => {
+    const f = join(dir(), ".env");
+    writeFileSync(f, "YOUTUBE_API_KEY=arquivo\nADMIN_PIN=4321\nSESSION_SECRET=s\nTZ=UTC\n");
+    const env: NodeJS.ProcessEnv = { YOUTUBE_API_KEY: "ambiente", TZ: "America/Sao_Paulo" };
+    loadEnv(env, [f]);
+    expect(env.YOUTUBE_API_KEY).toBe("ambiente");
+    expect(env.TZ).toBe("America/Sao_Paulo");
+    expect(env.ADMIN_PIN).toBe("4321");
+    expect(env.SESSION_SECRET).toBe("s");
+  });
+
   it("parseEnv trata export, aspas simples e comentários inline", () => {
     expect(parseEnv("export A='1 2'\nB=3 # c\n=x\n")).toEqual({ A: "1 2", B: "3" });
   });

@@ -1,128 +1,129 @@
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildApp } from "../src/app.js";
+import { at, makeCtx, type Ctx } from "./helpers.js";
 
-let clock = 0;
-const apps: Array<ReturnType<typeof buildApp>> = [];
-
-function make() {
-  const db = new Database(":memory:");
-  const app = buildApp({ db, now: () => clock });
-  apps.push(app);
-  return { app, db };
-}
-
-function seed(db: Database.Database, durations: number[]) {
-  const ins = db.prepare(
-    `INSERT INTO schedule_items (youtube_id, title, duration_seconds, thumbnail_url, position, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 't', 't')`,
-  );
-  durations.forEach((d, i) => ins.run(`vid${i}`, `Título ${i}`, d, `https://i.ytimg.com/vi/vid${i}/hqdefault.jpg`, i));
-}
-
-const get = (app: ReturnType<typeof buildApp>) => app.inject({ method: "GET", url: "/api/now-playing" });
-
+let ctx: Ctx;
 afterEach(async () => {
-  while (apps.length) await apps.pop()!.close().catch(() => {});
-  clock = 0;
+  await ctx?.app.close().catch(() => {});
 });
 
-describe("GET /api/now-playing", () => {
+/** Meio-dia local alinhado ao ciclo de 350 s (100+200+50), para offsets determinísticos. */
+const aligned = () => at(12) - (at(12) % 350_000);
+
+async function seed3() {
+  ctx.seed("day", "vid0", { duration_seconds: 100 });
+  ctx.seed("day", "vid1", { duration_seconds: 200 });
+  ctx.seed("day", "vid2", { duration_seconds: 50 });
+}
+
+describe("GET /api/now-playing (retrocompatível)", () => {
   it("grade vazia: 200 com nowPlaying null e no-store", async () => {
-    clock = 1734480000000;
-    const { app } = make();
-    const res = await get(app);
-    expect(res.statusCode).toBe(200);
+    ctx = await makeCtx();
+    const res = await ctx.json("GET", "/api/now-playing");
+    expect(res.status).toBe(200);
     expect(res.headers["cache-control"]).toBe("no-store");
-    expect(res.headers["content-type"]).toContain("application/json");
-    expect(res.json()).toEqual({
-      serverTimeMs: 1734480000000,
-      totalDurationSeconds: 0,
-      items: [],
-      nowPlaying: null,
-    });
+    expect(res.body).toEqual({ serverTimeMs: ctx.clock.now, totalDurationSeconds: 0, items: [], nowPlaying: null });
   });
 
   it("grade populada: payload do contrato e nowPlaying determinístico", async () => {
-    const { app, db } = make();
-    seed(db, [100, 200, 50]);
-    clock = 150_500;
-    const res = await get(app);
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const body = res.json();
+    ctx = await makeCtx();
+    await seed3();
+    ctx.clock.now = aligned() + 150_500;
+    const { body } = await ctx.json("GET", "/api/now-playing");
     expect(Object.keys(body).sort()).toEqual(["items", "nowPlaying", "serverTimeMs", "totalDurationSeconds"]);
-    expect(body.serverTimeMs).toBe(150_500);
     expect(body.totalDurationSeconds).toBe(350);
-    expect(body.items).toHaveLength(3);
-    expect(body.items.map((i: { position: number }) => i.position)).toEqual([0, 1, 2]);
-    expect(body.nowPlaying).toEqual({
-      item: body.items[1],
-      index: 1,
-      offsetSeconds: 50,
-      remainingSeconds: 150,
-    });
-    expect(body.items[1]).toMatchObject({ youtubeId: "vid1", title: "Título 1", durationSeconds: 200 });
+    expect(body.items.map((i: any) => i.youtubeId)).toEqual(["vid0", "vid1", "vid2"]);
+    expect(body.nowPlaying).toEqual({ item: body.items[1], index: 1, offsetSeconds: 50, remainingSeconds: 150 });
   });
 
   it("avançar o relógio troca de vídeo e dá a volta no loop", async () => {
-    const { app, db } = make();
-    seed(db, [100, 200, 50]);
-    clock = 99_000;
-    expect((await get(app)).json().nowPlaying).toMatchObject({ index: 0, offsetSeconds: 99, remainingSeconds: 1 });
-    clock = 100_000;
-    expect((await get(app)).json().nowPlaying).toMatchObject({ index: 1, offsetSeconds: 0, remainingSeconds: 200 });
-    clock = 300_000;
-    const third = (await get(app)).json().nowPlaying;
-    expect(third).toMatchObject({ index: 2, offsetSeconds: 0, remainingSeconds: 50 });
-    expect(third.item.youtubeId).toBe("vid2");
-    clock = 350_000;
-    expect((await get(app)).json().nowPlaying).toMatchObject({ index: 0, offsetSeconds: 0, remainingSeconds: 100 });
+    ctx = await makeCtx();
+    await seed3();
+    const base = aligned();
+    const now = async (s: number) => {
+      ctx.clock.now = base + s * 1000;
+      return (await ctx.json("GET", "/api/now-playing")).body.nowPlaying;
+    };
+    expect(await now(99)).toMatchObject({ index: 0, offsetSeconds: 99, remainingSeconds: 1 });
+    expect(await now(100)).toMatchObject({ index: 1, offsetSeconds: 0, remainingSeconds: 200 });
+    expect((await now(300)).item.youtubeId).toBe("vid2");
+    expect(await now(350)).toMatchObject({ index: 0, offsetSeconds: 0, remainingSeconds: 100 });
   });
 
-  it("respeita position ASC, id ASC após reordenação e remoção", async () => {
-    const { app, db } = make();
-    seed(db, [100, 200, 50]);
-    const ids = (db.prepare("SELECT id FROM schedule_items ORDER BY id").all() as Array<{ id: number }>).map(
-      (r) => r.id,
-    );
-    const re = await app.inject({
-      method: "PUT",
-      url: "/api/schedule/reorder",
-      payload: { ids: [ids[2], ids[0], ids[1]] },
-    });
-    expect(re.statusCode).toBe(200);
-    clock = 0;
-    let body = (await get(app)).json();
-    expect(body.items.map((i: { id: number }) => i.id)).toEqual([ids[2], ids[0], ids[1]]);
-    expect(body.nowPlaying).toMatchObject({ index: 0, remainingSeconds: 50 });
-    clock = 50_000;
-    expect((await get(app)).json().nowPlaying).toMatchObject({ index: 1, offsetSeconds: 0 });
+  it("usa a grade efetiva atual: à noite toca a grade night; dormindo, nada", async () => {
+    ctx = await makeCtx();
+    ctx.seed("day", "dia00000001");
+    ctx.seed("night", "noite000001");
+    ctx.clock.now = at(19);
+    expect((await ctx.json("GET", "/api/now-playing")).body.nowPlaying.item.youtubeId).toBe("noite000001");
+    ctx.clock.now = at(21);
+    expect((await ctx.json("GET", "/api/now-playing")).body).toMatchObject({ items: [], nowPlaying: null });
+  });
 
-    const del = await app.inject({ method: "DELETE", url: `/api/schedule/${ids[2]}` });
-    expect(del.statusCode).toBe(200);
-    clock = 0;
-    body = (await get(app)).json();
-    expect(body.items.map((i: { id: number }) => i.id)).toEqual([ids[0], ids[1]]);
-    expect(body.totalDurationSeconds).toBe(300);
-    expect(body.nowPlaying).toMatchObject({ index: 0, offsetSeconds: 0, remainingSeconds: 100 });
+  it("ignora desativados e bloqueados e respeita position", async () => {
+    ctx = await makeCtx();
+    const a = ctx.seed("day", "a0000000001");
+    ctx.seed("day", "b0000000001", { enabled: 0 });
+    ctx.seed("day", "c0000000001", { embeddable: 0 });
+    ctx.seed("day", "d0000000001");
+    ctx.db.prepare("UPDATE schedule_items SET position = 5 WHERE id = ?").run(a);
+    const { body } = await ctx.json("GET", "/api/now-playing");
+    expect(body.items.map((i: any) => i.youtubeId)).toEqual(["d0000000001", "a0000000001"]);
+    expect(body.totalDurationSeconds).toBe(200);
   });
 
   it("banco fechado: 500 JSON sem vazar detalhes", async () => {
-    const { app, db } = make();
-    seed(db, [100]);
-    db.close();
-    const res = await get(app);
-    expect(res.statusCode).toBe(500);
-    expect(res.json()).toEqual({ error: "Internal Server Error" });
-    expect(res.body).not.toMatch(/sqlite|database connection|SELECT|at .*\.ts/i);
+    ctx = await makeCtx();
+    ctx.db.close();
+    const res = await ctx.json("GET", "/api/now-playing");
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: "Internal Server Error" });
+    expect(JSON.stringify(res.body)).not.toMatch(/sqlite|SELECT|at .*\.ts/i);
+  });
+});
+
+describe("GET /api/state", () => {
+  it("retorna state, videos e nowPlaying com no-store e sem segredos", async () => {
+    ctx = await makeCtx();
+    ctx.seed("day", "dia00000001");
+    const res = await ctx.json("GET", "/api/state");
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body.state).toEqual({
+      dayStart: "07:00",
+      nightStart: "18:30",
+      sleepStart: "20:30",
+      childName: "Augusto",
+      mode: "auto",
+      effectiveMode: "day",
+      scheduledMode: "day",
+      modeUntil: null,
+      clockOffsetSec: 0,
+      muted: false,
+      sleepAfterCurrent: false,
+      simulatedOffsetMs: null,
+      liveFallback: false,
+      liveQuarantineUntil: {},
+      version: 1,
+      timezone: "America/Sao_Paulo",
+    });
+    expect(res.body.videos[0]).toMatchObject({
+      youtubeId: "dia00000001",
+      grid: "day",
+      isLive: false,
+      embeddable: true,
+      enabled: true,
+      channelTitle: "Canal",
+    });
+    expect(res.body.nowPlaying.item.youtubeId).toBe("dia00000001");
+    expect(JSON.stringify(res.body)).not.toMatch(/pin|secret|hash/i);
   });
 
-  it("usa Date.now por padrão", async () => {
-    const app = buildApp({ db: new Database(":memory:") });
-    apps.push(app);
-    const before = Date.now();
-    const body = (await get(app)).json();
-    expect(body.serverTimeMs).toBeGreaterThanOrEqual(before);
-    expect(body.serverTimeMs).toBeLessThanOrEqual(Date.now());
+  it("retorna todas as grades, inclusive desativados", async () => {
+    ctx = await makeCtx();
+    ctx.seed("day", "dia00000001", { enabled: 0 });
+    ctx.seed("night", "noite000001");
+    ctx.seed("live", "live0000001");
+    const { body } = await ctx.json("GET", "/api/state");
+    expect(body.videos.map((v: any) => v.grid)).toEqual(["day", "night", "live"]);
   });
 });

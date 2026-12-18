@@ -35,14 +35,14 @@ export function parseEnv(content: string): Record<string, string> {
 }
 
 /**
- * Carrega .env somente se YOUTUBE_API_KEY não estiver definida no ambiente.
- * Nunca sobrescreve variáveis existentes e não falha se não houver arquivo.
+ * Carrega do .env (CWD, server/.env, ../.env) todas as variáveis ausentes do ambiente
+ * (YOUTUBE_API_KEY, ADMIN_PIN, SESSION_SECRET, TZ...). Nunca sobrescreve variáveis
+ * existentes e não falha se não houver arquivo.
  */
 export function loadEnv(
   env: NodeJS.ProcessEnv = process.env,
   paths: string[] = defaultEnvPaths(),
 ): void {
-  if (env.YOUTUBE_API_KEY) return;
   for (const path of paths) {
     if (!existsSync(path)) continue;
     let content: string;

@@ -1,53 +1,132 @@
+import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { migrateDown, migrateUp } from "../src/migrations.js";
+import { defaultMigrationsDir, migrateDown, migrateUp } from "../src/migrations.js";
 
-const tables = (db: Database.Database) =>
-  (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map(
-    (r) => r.name,
-  );
+const names = (db: Database.Database, type: string) =>
+  (db.prepare("SELECT name FROM sqlite_master WHERE type=?").all(type) as Array<{ name: string }>).map((r) => r.name);
 
-describe("migrations", () => {
-  it("up cria tabelas, é idempotente e down remove tudo", () => {
+function only001(): string {
+  const dir = mkdtempSync(join(tmpdir(), "tutotv-mig-"));
+  for (const f of ["001_create_schedule_items.up.sql", "001_create_schedule_items.down.sql"]) {
+    cpSync(join(defaultMigrationsDir, f), join(dir, f));
+  }
+  return dir;
+}
+
+const ins001 = (db: Database.Database, yid: string, d: number, pos: number) =>
+  db
+    .prepare(
+      "INSERT INTO schedule_items (youtube_id,title,duration_seconds,thumbnail_url,position,created_at,updated_at) VALUES (?,'t',?, 'u',?,'x','x')",
+    )
+    .run(yid, d, pos);
+
+const ins002 = (db: Database.Database, grid: string, yid: string, d: number, isLive = 0) =>
+  db
+    .prepare(
+      "INSERT INTO schedule_items (youtube_id,grid,title,duration_seconds,thumbnail_url,is_live,position,created_at,updated_at) VALUES (?,?,'t',?,'u',?,0,'x','x')",
+    )
+    .run(yid, grid, d, isLive);
+
+describe("migrations 001 + 002", () => {
+  it("up aplica as duas, é idempotente e down reverte tudo", () => {
     const db = new Database(":memory:");
     migrateUp(db);
-    expect(tables(db)).toContain("schedule_items");
-    expect(tables(db)).toContain("schema_migrations");
+    expect(names(db, "table")).toEqual(expect.arrayContaining(["schedule_items", "settings", "schema_migrations"]));
     migrateUp(db);
-    const rows = db.prepare("SELECT id FROM schema_migrations").all();
-    expect(rows).toEqual([{ id: "001_create_schedule_items" }]);
-    expect(
-      db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_schedule_items_position'").get(),
-    ).toBeTruthy();
+    expect(db.prepare("SELECT id FROM schema_migrations ORDER BY id").all()).toEqual([
+      { id: "001_create_schedule_items" },
+      { id: "002_grids_and_settings" },
+    ]);
+    expect(names(db, "index")).toContain("idx_schedule_items_grid_position");
 
     migrateDown(db);
-    expect(tables(db)).not.toContain("schedule_items");
+    expect(names(db, "table")).not.toContain("schedule_items");
+    expect(names(db, "table")).not.toContain("settings");
     expect(db.prepare("SELECT id FROM schema_migrations").all()).toEqual([]);
 
     migrateUp(db);
-    expect(tables(db)).toContain("schedule_items");
+    expect(names(db, "table")).toContain("settings");
   });
 
-  it("permite duplicados de youtube_id e rejeita duração <= 0", () => {
+  it("settings nasce com a linha padrão id=1", () => {
     const db = new Database(":memory:");
     migrateUp(db);
-    const ins = (d: number) =>
-      db
-        .prepare(
-          "INSERT INTO schedule_items (youtube_id,title,duration_seconds,thumbnail_url,position,created_at,updated_at) VALUES ('a','t',?, 'u',0,'x','x')",
-        )
-        .run(d);
-    ins(10);
-    ins(10);
-    expect(() => ins(0)).toThrow();
+    expect(db.prepare("SELECT * FROM settings").all()).toEqual([
+      {
+        id: 1,
+        day_start: "07:00",
+        night_start: "18:30",
+        sleep_start: "20:30",
+        child_name: "Augusto",
+        pin_hash: null,
+        mode: "auto",
+        mode_until: null,
+        clock_offset_sec: 0,
+        muted: 0,
+        sleep_after_current: 0,
+        simulated_offset_ms: null,
+        version: 1,
+      },
+    ]);
+    expect(() => db.prepare("INSERT INTO settings (id) VALUES (2)").run()).toThrow();
   });
 
-  it("buildApp aplica a migration automaticamente", async () => {
+  it("002 preserva itens existentes como grid='day' e remove duplicados legados", () => {
+    const db = new Database(":memory:");
+    migrateUp(db, only001());
+    ins001(db, "aaa", 10, 0);
+    ins001(db, "bbb", 20, 1);
+    ins001(db, "aaa", 30, 2); // duplicado legado
+    ins001(db, "ccc", 40, 3);
+    migrateUp(db);
+    const rows = db.prepare("SELECT youtube_id, grid, duration_seconds, position, enabled, embeddable, is_live, channel_title FROM schedule_items ORDER BY position").all();
+    expect(rows).toEqual([
+      { youtube_id: "aaa", grid: "day", duration_seconds: 10, position: 0, enabled: 1, embeddable: 1, is_live: 0, channel_title: "" },
+      { youtube_id: "bbb", grid: "day", duration_seconds: 20, position: 1, enabled: 1, embeddable: 1, is_live: 0, channel_title: "" },
+      { youtube_id: "ccc", grid: "day", duration_seconds: 40, position: 2, enabled: 1, embeddable: 1, is_live: 0, channel_title: "" },
+    ]);
+  });
+
+  it("aceita lives com duração 0, rejeita gravado com duração <= 0 e duplicado na mesma grade", () => {
+    const db = new Database(":memory:");
+    migrateUp(db);
+    expect(() => ins002(db, "live", "L1", 0, 1)).not.toThrow();
+    expect(() => ins002(db, "day", "V1", 0, 0)).toThrow();
+    expect(() => ins002(db, "day", "V1", -5, 0)).toThrow();
+    ins002(db, "day", "V1", 10);
+    expect(() => ins002(db, "day", "V1", 10)).toThrow();
+    expect(() => ins002(db, "night", "V1", 10)).not.toThrow();
+    expect(() => ins002(db, "outra", "V2", 10)).toThrow();
+  });
+
+  it("down restaura o formato da 001, descartando itens com duração <= 0 e preservando os demais", () => {
+    const db = new Database(":memory:");
+    migrateUp(db);
+    ins002(db, "day", "D1", 10);
+    ins002(db, "night", "N1", 20);
+    ins002(db, "live", "L1", 0, 1);
+    // Executa só o down da 002 (migrateDown reverteria também a 001).
+    db.exec(readFileSync(join(defaultMigrationsDir, "002_grids_and_settings.down.sql"), "utf8"));
+    expect(names(db, "table")).not.toContain("settings");
+    const rows = db.prepare("SELECT youtube_id, duration_seconds, position FROM schedule_items ORDER BY position").all();
+    expect(rows).toEqual([
+      { youtube_id: "D1", duration_seconds: 10, position: 0 },
+      { youtube_id: "N1", duration_seconds: 20, position: 1 },
+    ]);
+    expect(names(db, "index")).toContain("idx_schedule_items_position");
+    expect(db.prepare("PRAGMA table_info(schedule_items)").all().map((c: any) => c.name)).not.toContain("grid");
+  });
+
+  it("buildApp aplica as migrations automaticamente", async () => {
     const db = new Database(":memory:");
     const app = buildApp({ db });
-    const res = await app.inject("/api/schedule");
-    expect(res.json()).toEqual({ items: [], totalDurationSeconds: 0 });
+    const res = await app.inject("/api/state");
+    expect(res.statusCode).toBe(200);
+    expect(res.json().videos).toEqual([]);
     await app.close();
   });
 });
