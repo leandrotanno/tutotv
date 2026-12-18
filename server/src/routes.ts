@@ -330,6 +330,7 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
 
     const ordered: string[] = [...wanted];
     const seen = new Set(wanted);
+    const plMeta = new Map<string, { id: string; title: string | null }>();
     try {
       for (const pid of playlists) {
         const page = await client!.getPlaylist(pid);
@@ -343,6 +344,7 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
           else {
             seen.add(id);
             ordered.push(id);
+            plMeta.set(id, { id: pid, title: page.playlistTitle ?? null });
           }
         }
       }
@@ -358,8 +360,8 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
         const nextPos = core.db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next FROM schedule_items WHERE grid = ?");
         const insert = core.db.prepare(
           `INSERT INTO schedule_items
-             (youtube_id, grid, title, channel_title, duration_seconds, thumbnail_url, is_live, embeddable, enabled, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (youtube_id, grid, title, channel_title, duration_seconds, thumbnail_url, is_live, embeddable, enabled, position, playlist_id, playlist_title, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         for (const id of ordered) {
           const v = meta.get(id);
@@ -390,6 +392,8 @@ export function registerRoutes(app: FastifyInstance, opts: RouteOptions): void {
             isBlocked ? 0 : 1,
             isBlocked ? 0 : 1,
             next,
+            plMeta.get(id)?.id ?? null,
+            plMeta.get(id)?.title ?? null,
             nowIso,
             nowIso,
           );
