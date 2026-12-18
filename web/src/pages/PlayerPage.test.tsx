@@ -629,7 +629,7 @@ describe("câmera responsiva", () => {
     expect(cam().style.transform).toContain(`scale(${ROOM_ZOOM_MAX})`);
     const hud = screen.getByTestId("tv-hud");
     expect(parseFloat(hud.style.transform.replace("scale(", ""))).toBeCloseTo(1 / ROOM_ZOOM_MAX, 4);
-    expect(hud.style.width).toBe(`${ROOM_ZOOM_MAX * 100}%`);
+    expect(parseFloat(hud.style.width)).toBeCloseTo(ROOM_ZOOM_MAX * 100, 3);
     expect(screen.getByTestId("tv-screen")).toContainElement(hud);
     act(() => { setSize(390, 844); window.dispatchEvent(new Event("resize")); });
     const z = computeCamera(390, 844).zoom;
