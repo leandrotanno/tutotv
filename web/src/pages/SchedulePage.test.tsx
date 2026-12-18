@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import type { ScheduleItem, ScheduleResponse } from "../services/schedule";
@@ -65,7 +65,9 @@ describe("navegação principal", () => {
     render(<App />);
     expect(await screen.findByText(/a grade está vazia/i)).toBeInTheDocument();
     window.history.pushState({}, "", "/");
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
     expect(await screen.findByRole("link", { name: "Ao vivo" })).toHaveAttribute("aria-current", "page");
   });
 
@@ -165,6 +167,54 @@ describe("importação", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(input).toHaveValue("https://youtu.be/abc");
     expect(screen.getByRole("button", { name: "Importar" })).toBeEnabled();
+  });
+});
+
+describe("importação: casos extras", () => {
+  it.each(["", "   "])("campo vazio (%j) mostra alerta e não chama a API", async (typed) => {
+    const fn = setup(() => json(sched([])));
+    render(<App />);
+    await screen.findByText(/a grade está vazia/i);
+    if (typed) await userEvent.type(screen.getByLabelText("Link do vídeo ou playlist do YouTube"), typed);
+    await userEvent.click(screen.getByRole("button", { name: "Importar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Informe um link válido do YouTube.");
+    expect(callsTo(fn, "POST", "/api/schedule/import")).toHaveLength(0);
+  });
+
+  it("recupera a lista do estado de erro após importar com sucesso", async () => {
+    let gets = 0;
+    setup((u) => {
+      if (u === "/api/schedule/import")
+        return json({ sourceType: "video", imported: [A], skipped: [], truncated: false, limit: 50 }, 201);
+      return gets++ === 0 ? json({ error: "Falhou." }, 500) : json(sched([A]));
+    });
+    render(<App />);
+    await screen.findByRole("button", { name: "Tentar novamente" });
+    await userEvent.type(screen.getByLabelText("Link do vídeo ou playlist do YouTube"), "https://youtu.be/abc");
+    await userEvent.click(screen.getByRole("button", { name: "Importar" }));
+    expect(await screen.findByText("Primeiro")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+  });
+
+  it("400 com skipped mostra os motivos junto ao erro", async () => {
+    setup((u) =>
+      u === "/api/schedule/import"
+        ? json(
+            {
+              error: "Nenhum vídeo da playlist pôde ser importado.",
+              skipped: [{ youtubeId: "x", title: "Vídeo Ruim", reason: "not_embeddable", message: "Incorporação desativada." }],
+            },
+            400,
+          )
+        : json(sched([])),
+    );
+    render(<App />);
+    await screen.findByText(/a grade está vazia/i);
+    await userEvent.type(screen.getByLabelText("Link do vídeo ou playlist do YouTube"), "https://youtube.com/playlist?list=P");
+    await userEvent.click(screen.getByRole("button", { name: "Importar" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Nenhum vídeo da playlist pôde ser importado.");
+    expect(alert).toHaveTextContent("Vídeo Ruim: Incorporação desativada.");
   });
 });
 

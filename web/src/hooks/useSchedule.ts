@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ApiError,
   getSchedule,
   importSchedule,
   removeScheduleItem,
   reorderSchedule,
   type ImportResponse,
   type ScheduleResponse,
+  type SkippedItem,
 } from "../services/schedule";
 
 export type LoadState = "loading" | "success" | "error";
@@ -22,6 +24,7 @@ export function useSchedule() {
   const [notice, setNotice] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
+  const [importErrorSkipped, setImportErrorSkipped] = useState<SkippedItem[]>([]);
   const [importResult, setImportResult] = useState<ImportResponse | null>(null);
   const alive = useRef(true);
 
@@ -50,8 +53,13 @@ export function useSchedule() {
   }, [load]);
 
   const importUrl = useCallback(async (url: string): Promise<boolean> => {
-    setImporting(true);
     setImportError("");
+    setImportErrorSkipped([]);
+    if (!url.trim()) {
+      setImportError("Informe um link válido do YouTube.");
+      return false;
+    }
+    setImporting(true);
     setImportResult(null);
     setNotice("");
     try {
@@ -60,13 +68,20 @@ export function useSchedule() {
       setImportResult(result);
       try {
         const fresh = await getSchedule();
-        if (alive.current) setData(fresh);
+        if (alive.current) {
+          setData(fresh);
+          setLoadError("");
+          setState("success");
+        }
       } catch {
         if (alive.current) setImportError("Importado, mas não foi possível atualizar a lista. Recarregue a página.");
       }
       return true;
     } catch (e) {
-      if (alive.current) setImportError(msg(e));
+      if (alive.current) {
+        setImportError(msg(e));
+        if (e instanceof ApiError) setImportErrorSkipped(e.skipped);
+      }
       return false;
     } finally {
       if (alive.current) setImporting(false);
@@ -120,6 +135,6 @@ export function useSchedule() {
 
   return {
     state, data, loadError, reload: load, busy, removingId, actionError, notice,
-    importing, importError, importResult, importUrl, move, remove,
+    importing, importError, importErrorSkipped, importResult, importUrl, move, remove,
   };
 }

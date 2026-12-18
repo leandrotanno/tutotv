@@ -8,7 +8,7 @@ export function SchedulePage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (s.importing || !url.trim()) return;
+    if (s.importing) return;
     if (await s.importUrl(url.trim())) setUrl("");
   };
 
@@ -43,7 +43,16 @@ export function SchedulePage() {
           </button>
         </form>
         {s.importError && (
-          <p role="alert" className="mt-3 text-lg font-bold text-[var(--color-tv-pink)]">{s.importError}</p>
+          <div role="alert" className="mt-3 text-lg">
+            <p className="font-bold text-[var(--color-tv-pink)]">{s.importError}</p>
+            {s.importErrorSkipped.length > 0 && (
+              <ul className="list-disc pl-6">
+                {s.importErrorSkipped.map((k, i) => (
+                  <li key={`${k.youtubeId}-${i}`}>{k.title}: {k.message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
         {res && (
           <div role="status" className="mt-3 text-lg">
@@ -104,7 +113,8 @@ export function SchedulePage() {
             <ol className="mt-4 flex flex-col gap-4">
               {items.map((item, index) => (
                 <li key={item.id} className="flex flex-col gap-3 rounded-lg border-2 border-[var(--color-tv-cyan)] p-3 sm:flex-row sm:items-center">
-                  <div className="flex items-start gap-3 sm:flex-1">
+                  <div className="flex flex-col gap-3 min-[480px]:flex-row min-[480px]:items-start sm:flex-1">
+                    <div className="flex items-center gap-3 min-[480px]:contents">
                     <span className="font-[var(--font-mono-tv)] text-xl font-bold text-[var(--color-tv-yellow)]">
                       #{index + 1}
                     </span>
@@ -112,8 +122,9 @@ export function SchedulePage() {
                       src={item.thumbnailUrl}
                       alt={`Miniatura do vídeo ${item.title}`}
                       loading="lazy"
-                      className="aspect-video w-32 flex-none rounded border-2 border-[var(--color-tv-yellow)] object-cover"
+                      className="aspect-video w-28 flex-none rounded border-2 border-[var(--color-tv-yellow)] object-cover"
                     />
+                    </div>
                     <div className="min-w-0">
                       <p id={`item-titulo-${item.id}`} className="break-words text-lg font-bold">{item.title}</p>
                       <p className="font-[var(--font-mono-tv)]">{formatDuration(item.durationSeconds)}</p>

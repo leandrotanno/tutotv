@@ -29,7 +29,13 @@ export interface ImportResponse {
   limit: number;
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  skipped: SkippedItem[];
+  constructor(message: string, skipped: SkippedItem[] = []) {
+    super(message);
+    this.skipped = skipped;
+  }
+}
 
 const NETWORK_MESSAGE = "Não foi possível falar com o servidor da TutoTV. Verifique sua conexão e tente de novo.";
 
@@ -59,7 +65,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string"
         ? (data as { error: string }).error
         : `Erro inesperado do servidor (${res.status}).`;
-    throw new ApiError(msg);
+    const skipped =
+      data && typeof data === "object" && Array.isArray((data as { skipped?: unknown }).skipped)
+        ? (data as { skipped: SkippedItem[] }).skipped
+        : [];
+    throw new ApiError(msg, skipped);
   }
   if (data === null || typeof data !== "object") {
     throw new ApiError("Resposta inválida do servidor.");
