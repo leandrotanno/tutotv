@@ -18,7 +18,8 @@ interface Options {
 export type ClientMessage =
   | { type: "status"; now: NowPlayingStatus | null }
   | { type: "ended"; youtubeId: string }
-  | { type: "embedError"; youtubeId: string; code: number };
+  | { type: "embedError"; youtubeId: string; code: number }
+  | { type: "videoExpanded"; expanded: boolean };
 
 interface Cached {
   state: PublicState;

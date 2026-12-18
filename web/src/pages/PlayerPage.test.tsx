@@ -472,16 +472,23 @@ describe("Modo Quarto com TV de Tubo ↔ Tela Cheia", () => {
   });
 
   it("allowTouchExpand=true: botão discreto e toque alternam Tela Cheia sem recarregar o vídeo", async () => {
-    const { player } = await mountReady([A, B], mkState({ allowTouchExpand: true }));
+    const { player, ws } = await mountReady([A, B], mkState({ allowTouchExpand: true }));
     powerOn();
     const loads = player.loadVideoById.mock.calls.length;
     fireEvent.click(screen.getByTestId("touch-shield"));
+    expect(ws.messages("videoExpanded").at(-1)).toMatchObject({ expanded: true });
     expect(screenEl()).toHaveClass("fixed", "inset-0", "w-screen", "h-screen");
     expect(screen.queryByTestId("channel-picker")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Voltar para o Modo TV" }));
     expect(screenEl()).not.toHaveClass("fixed");
+    expect(ws.messages("videoExpanded").at(-1)).toMatchObject({ expanded: false });
     fireEvent.click(screen.getByRole("button", { name: "Expandir para Tela Cheia" }));
     expect(screenEl()).toHaveClass("fixed");
+    expect(ws.messages("videoExpanded")).toEqual([
+      { type: "videoExpanded", expanded: true },
+      { type: "videoExpanded", expanded: false },
+      { type: "videoExpanded", expanded: true },
+    ]);
     expect(FakePlayer.instances).toHaveLength(1);
     expect(player.loadVideoById).toHaveBeenCalledTimes(loads);
   });

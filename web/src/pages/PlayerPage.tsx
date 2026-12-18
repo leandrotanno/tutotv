@@ -140,7 +140,7 @@ export function PlayerPage({ onOpenAdmin }: Props) {
   const serverExpanded = state ? Boolean(state.videoExpanded) : null;
   useEffect(() => {
     if (serverExpanded !== null) setIsVideoExpanded(serverExpanded);
-  }, [serverExpanded]);
+  }, [serverExpanded, state?.version]);
 
   const lastOsdRef = useRef<{ title: string; channel: "day" | "night" | "live" } | null>(null);
   const showOsd = useCallback((title: string, channel: "day" | "night" | "live") => {
@@ -503,7 +503,11 @@ export function PlayerPage({ onOpenAdmin }: Props) {
     const expanded = on && !sleeping && isVideoExpanded;
     const roomNight = sleeping || theme === "night";
     const roomImg = roomNight ? "bg-room-night.gif" : "bg-room-day.gif";
-    const toggleExpand = () => setIsVideoExpanded((v) => !v);
+    const toggleExpand = () => {
+      const next = !isVideoExpanded;
+      setIsVideoExpanded(next);
+      send({ type: "videoExpanded", expanded: next });
+    };
     const showStage = mountPlayer || sleeping;
     const bounds = TV_SCREEN_BOUNDS;
     content = (
