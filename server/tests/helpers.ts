@@ -25,6 +25,7 @@ export const yt = (id: string, over: Partial<YoutubeVideo> = {}): YoutubeVideo =
 export interface FakeYoutube {
   videos: Record<string, YoutubeVideo>;
   playlists: Record<string, string[] | null>;
+  playlistTitles: Record<string, string | null>;
   calls: { videos: string[][]; playlists: string[] };
   error?: Error;
   client: YoutubeClient;
@@ -34,6 +35,7 @@ export function fakeYoutube(): FakeYoutube {
   const fake: FakeYoutube = {
     videos: {},
     playlists: {},
+    playlistTitles: {},
     calls: { videos: [], playlists: [] },
     client: {
       async getVideos(ids) {
@@ -45,7 +47,7 @@ export function fakeYoutube(): FakeYoutube {
         if (fake.error) throw fake.error;
         fake.calls.playlists.push(pid);
         const p = fake.playlists[pid];
-        return p ? { videoIds: p, titles: {}, truncated: false } : null;
+        return p ? { videoIds: p, titles: {}, playlistTitle: fake.playlistTitles[pid] ?? null, truncated: false } : null;
       },
     },
   };

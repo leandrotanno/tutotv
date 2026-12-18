@@ -88,6 +88,69 @@ describe("POST /api/import", () => {
     expect(ctx.fake.calls.playlists).toEqual(["PLabc"]);
   });
 
+  it("vídeo avulso grava playlistId/playlistTitle null; playlist grava metadados; mista preserva null no avulso", async () => {
+    ctx = await makeCtx();
+    ctx.fake.videos[A] = yt(A);
+    ctx.fake.videos[B] = yt(B);
+    ctx.fake.videos[C] = yt(C);
+    ctx.fake.playlists.PLabc = [B, C];
+    ctx.fake.playlistTitles.PLabc = "Desenhos";
+    let res = await imp(W(A));
+    expect(res.body.added).toBe(1);
+    res = await imp(`https://www.youtube.com/playlist?list=PLabc`);
+    expect(res.body.added).toBe(2);
+    const state = await ctx.admin("GET", "/api/state");
+    const byYid = Object.fromEntries(state.body.videos.map((v: any) => [v.youtubeId, v]));
+    expect(byYid[A]).toMatchObject({ playlistId: null, playlistTitle: null });
+    expect(byYid[B]).toMatchObject({ playlistId: "PLabc", playlistTitle: "Desenhos" });
+    expect(byYid[C]).toMatchObject({ playlistId: "PLabc", playlistTitle: "Desenhos" });
+    expect(state.body.videos.map((v: any) => v.youtubeId)).toEqual([A, B, C]);
+  });
+
+  it("importação mista na mesma chamada e playlist sem título (null)", async () => {
+    ctx = await makeCtx();
+    ctx.fake.videos[A] = yt(A);
+    ctx.fake.videos[B] = yt(B);
+    ctx.fake.playlists.PLq = [B];
+    const res = await imp(`${W(A)} https://www.youtube.com/playlist?list=PLq`);
+    expect(res.body.added).toBe(2);
+    expect(res.status).toBe(201);
+    const v = (await ctx.admin("GET", "/api/state")).body.videos;
+    expect(v.find((x: any) => x.youtubeId === A)).toMatchObject({ playlistId: null, playlistTitle: null });
+    expect(v.find((x: any) => x.youtubeId === B)).toMatchObject({ playlistId: "PLq", playlistTitle: null });
+  });
+
+  it("now-playing, PATCH, reorder, DELETE, control e settings expõem playlistId/playlistTitle na ordem por position", async () => {
+    ctx = await makeCtx();
+    const i1 = ctx.seed("day", "dia00000001");
+    const i2 = ctx.seed("day", "dia00000002");
+    ctx.db.prepare("UPDATE schedule_items SET playlist_id='PLz', playlist_title='Z' WHERE id = ?").run(i2);
+    const check = (vs: any[]) => {
+      for (const v of vs) {
+        expect(v).toHaveProperty("playlistId");
+        expect(v).toHaveProperty("playlistTitle");
+      }
+    };
+    const np = await ctx.admin("GET", "/api/now-playing");
+    check(np.body.items);
+    expect(np.body.items.map((v: any) => v.playlistId)).toEqual([null, "PLz"]);
+    expect(np.body.nowPlaying.item).toHaveProperty("playlistId");
+    expect(np.body.nowPlaying.item).toHaveProperty("playlistTitle");
+    const patch = await ctx.admin("PATCH", `/api/videos/${i2}`, { enabled: true });
+    expect(patch.body.video).toMatchObject({ playlistId: "PLz", playlistTitle: "Z" });
+    const reorder = await ctx.admin("PUT", "/api/videos/reorder", { grid: "day", ids: [i2, i1] });
+    check(reorder.body.videos);
+    expect(reorder.body.videos.map((v: any) => v.id)).toEqual([i2, i1]);
+    expect(reorder.body.videos[0]).toMatchObject({ playlistId: "PLz", playlistTitle: "Z" });
+    const ctl = await ctx.admin("POST", "/api/control", { muted: true });
+    check(ctl.body.videos);
+    const set = await ctx.admin("PUT", "/api/settings", { childName: "Teo" });
+    check(set.body.videos);
+    const del = await ctx.admin("DELETE", `/api/videos/${i1}`);
+    check(del.body.videos);
+    expect(del.body.videos[0]).toMatchObject({ playlistId: "PLz", playlistTitle: "Z" });
+  });
+
   it("playlist inexistente/privada vai para errors", async () => {
     ctx = await makeCtx();
     ctx.fake.playlists.PLx = null;

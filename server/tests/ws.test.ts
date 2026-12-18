@@ -88,6 +88,20 @@ describe("WebSocket /ws", () => {
     expect(p.msgs.some((x) => x.type === "status")).toBe(false);
   });
 
+  it("state via WS expõe playlistId e playlistTitle em ordem por position", async () => {
+    ctx = await makeCtx();
+    ctx.seed("day", "dia00000001");
+    const id2 = ctx.seed("day", "dia00000002");
+    ctx.db.prepare("UPDATE schedule_items SET playlist_id='PLw', playlist_title='W' WHERE id = ?").run(id2);
+    await listen();
+    const p = await connect("/ws?role=player");
+    const m = await p.next(isState);
+    expect(m.videos.map((v: any) => [v.youtubeId, v.playlistId, v.playlistTitle])).toEqual([
+      ["dia00000001", null, null],
+      ["dia00000002", "PLw", "W"],
+    ]);
+  });
+
   it("admin com token válido recebe state e status {online:false, now:null}", async () => {
     ctx = await makeCtx();
     await listen();

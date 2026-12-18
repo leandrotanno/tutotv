@@ -25,6 +25,8 @@ export interface Video {
   embeddable: boolean;
   enabled: boolean;
   position: number;
+  playlistId: string | null;
+  playlistTitle: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -81,6 +83,8 @@ interface VideoRow {
   embeddable: number;
   enabled: number;
   position: number;
+  playlist_id: string | null;
+  playlist_title: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -97,6 +101,8 @@ export const toVideo = (r: VideoRow): Video => ({
   embeddable: r.embeddable === 1,
   enabled: r.enabled === 1,
   position: r.position,
+  playlistId: r.playlist_id ?? null,
+  playlistTitle: r.playlist_title ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });

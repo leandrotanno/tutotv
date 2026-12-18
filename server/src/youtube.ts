@@ -110,6 +110,8 @@ export interface YoutubePlaylistPage {
   videoIds: string[];
   /** Títulos conhecidos pela playlist. */
   titles: Record<string, string>;
+  /** Título da playlist (playlists.list); null quando indisponível. */
+  playlistTitle: string | null;
   /** true quando a playlist tinha mais itens que o limite. */
   truncated: boolean;
 }
@@ -245,7 +247,15 @@ export function createYoutubeClient(apiKey: string, fetcher: Fetcher = fetch as 
           break;
         }
       }
-      return { videoIds, titles, truncated };
+      let playlistTitle: string | null = null;
+      try {
+        const { status, body } = await call("playlists", { part: "snippet", id: playlistId });
+        const t = status >= 200 && status < 300 ? body?.items?.[0]?.snippet?.title : null;
+        if (typeof t === "string" && t.trim() !== "") playlistTitle = t;
+      } catch {
+        /* título é opcional: fallback para null */
+      }
+      return { videoIds, titles, playlistTitle, truncated };
     },
   };
 }

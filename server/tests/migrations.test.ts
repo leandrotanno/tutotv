@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -41,6 +41,7 @@ describe("migrations 001 + 002 + 003", () => {
       { id: "001_create_schedule_items" },
       { id: "002_grids_and_settings" },
       { id: "003_room_and_clock_settings" },
+      { id: "004_playlist_metadata" },
     ]);
     expect(names(db, "index")).toContain("idx_schedule_items_grid_position");
 
@@ -158,5 +159,52 @@ describe("migrations 001 + 002 + 003", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().videos).toEqual([]);
     await app.close();
+  });
+});
+
+describe("migration 004 playlist metadata", () => {
+  function upTo003(): { db: Database.Database; dir: string } {
+    const dir = mkdtempSync(join(tmpdir(), "tutotv-mig4-"));
+    for (const f of readdirSync(defaultMigrationsDir)) {
+      if (!f.startsWith("004_")) cpSync(join(defaultMigrationsDir, f), join(dir, f));
+    }
+    const db = new Database(":memory:");
+    migrateUp(db, dir);
+    return { db, dir };
+  }
+  const cols = (db: Database.Database) =>
+    (db.prepare("PRAGMA table_info(schedule_items)").all() as Array<{ name: string; notnull: number }>);
+
+  it("preserva vídeos existentes com playlist NULL, é idempotente e reverte", () => {
+    const { db } = upTo003();
+    ins002(db, "day", "aaaaaaaaaaa", 10);
+    ins002(db, "night", "bbbbbbbbbbb", 20);
+    expect(cols(db).map((c) => c.name)).not.toContain("playlist_id");
+
+    migrateUp(db);
+    migrateUp(db);
+    const c = cols(db);
+    expect(c.find((x) => x.name === "playlist_id")).toMatchObject({ notnull: 0 });
+    expect(c.find((x) => x.name === "playlist_title")).toMatchObject({ notnull: 0 });
+    expect(db.prepare("SELECT youtube_id, playlist_id, playlist_title FROM schedule_items ORDER BY id").all()).toEqual([
+      { youtube_id: "aaaaaaaaaaa", playlist_id: null, playlist_title: null },
+      { youtube_id: "bbbbbbbbbbb", playlist_id: null, playlist_title: null },
+    ]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM schema_migrations WHERE id = '004_playlist_metadata'").get()).toEqual({ n: 1 });
+
+    migrateDown(db);
+    expect(names(db, "table")).not.toContain("schedule_items");
+    migrateUp(db);
+    expect(cols(db).map((x) => x.name)).toContain("playlist_title");
+  });
+
+  it("down da 004 remove só as colunas e mantém os dados", () => {
+    const db = new Database(":memory:");
+    migrateUp(db);
+    db.prepare("UPDATE settings SET id = id").run();
+    ins002(db, "day", "aaaaaaaaaaa", 10);
+    db.exec(readFileSync(join(defaultMigrationsDir, "004_playlist_metadata.down.sql"), "utf8"));
+    expect(cols(db).map((x) => x.name)).not.toContain("playlist_id");
+    expect(db.prepare("SELECT youtube_id FROM schedule_items").all()).toEqual([{ youtube_id: "aaaaaaaaaaa" }]);
   });
 });

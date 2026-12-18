@@ -141,7 +141,9 @@ describe("createYoutubeClient (fetch injetado)", () => {
     const pl = (await c.getPlaylist("PLx"))!;
     expect(pl.videoIds).toHaveLength(500);
     expect(pl.truncated).toBe(true);
-    expect(calls).toHaveLength(10);
+    // 10 páginas de playlistItems + 1 consulta de título em playlists.list
+    expect(calls.filter((u) => new URL(u).pathname.endsWith("/playlistItems"))).toHaveLength(10);
+    expect(calls.filter((u) => new URL(u).pathname.endsWith("/playlists"))).toHaveLength(1);
     expect(new URL(calls[0]).searchParams.get("maxResults")).toBe("50");
   });
 
@@ -153,7 +155,49 @@ describe("createYoutubeClient (fetch injetado)", () => {
         : { items: [{ contentDetails: { videoId: "y" } }], nextPageToken: "t2" };
       return { ok: true, status: 200, json: async () => body };
     });
-    expect(await c.getPlaylist("PLx")).toEqual({ videoIds: ["y", "z"], titles: {}, truncated: false });
+    expect(await c.getPlaylist("PLx")).toEqual({ videoIds: ["y", "z"], titles: {}, playlistTitle: null, truncated: false });
+  });
+
+  it("playlist: consulta playlists.list?part=snippet&id= e retorna playlistTitle", async () => {
+    const urls: string[] = [];
+    const c = createYoutubeClient("K", async (u: string) => {
+      urls.push(u);
+      const url = new URL(u);
+      const body = url.pathname.endsWith("/playlists")
+        ? { items: [{ id: "PLx", snippet: { title: "Minha Playlist" } }] }
+        : { items: [{ contentDetails: { videoId: "y" } }] };
+      return { ok: true, status: 200, json: async () => body };
+    });
+    const pl = (await c.getPlaylist("PLx"))!;
+    expect(pl.playlistTitle).toBe("Minha Playlist");
+    expect(pl.videoIds).toEqual(["y"]);
+    const q = urls.map((u) => new URL(u)).find((u) => u.pathname.endsWith("/playlists"))!;
+    expect(q.searchParams.get("part")).toBe("snippet");
+    expect(q.searchParams.get("id")).toBe("PLx");
+    expect(urls.some((u) => new URL(u).pathname.endsWith("/playlistItems"))).toBe(true);
+  });
+
+  it("playlist: playlists.list vazio, sem título, com erro ou rede falha vira playlistTitle null sem quebrar", async () => {
+    const mk = (plRes: () => Promise<any>) =>
+      createYoutubeClient("K", async (u: string) =>
+        new URL(u).pathname.endsWith("/playlists")
+          ? plRes()
+          : { ok: true, status: 200, json: async () => ({ items: [{ contentDetails: { videoId: "y" } }] }) },
+      );
+    const ok = (body: unknown) => async () => ({ ok: true, status: 200, json: async () => body });
+    for (const f of [
+      ok({ items: [] }),
+      ok({ items: [{ snippet: {} }] }),
+      ok({}),
+      async () => ({ ok: false, status: 500, json: async () => ({}) }),
+      async () => {
+        throw new Error("boom");
+      },
+    ]) {
+      const pl = (await mk(f).getPlaylist("PLx"))!;
+      expect(pl.playlistTitle).toBeNull();
+      expect(pl.videoIds).toEqual(["y"]);
+    }
   });
 
   it("playlist: 404 e 403 de acesso viram null; cota vira YoutubeApiError sem a chave", async () => {
